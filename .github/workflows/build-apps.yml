@@ -193,6 +193,8 @@ jobs:
       - name: Create or update GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          TARGET_SHA: ${{ github.sha }}
           EVENT_NAME: ${{ github.event_name }}
           REF_NAME: ${{ github.ref_name }}
           INPUT_TAG: ${{ inputs.release_tag }}
@@ -211,10 +213,10 @@ jobs:
           fi
 
           cd release-files
-          if gh release view "${TAG}" >/dev/null 2>&1; then
-            gh release upload "${TAG}" ChienCoVuTru-Windows-x64.exe ChienCoVuTru-Android.apk --clobber
+          if gh release view "${TAG}" -R "${REPO}" >/dev/null 2>&1; then
+            gh release upload "${TAG}" -R "${REPO}" ChienCoVuTru-Windows-x64.exe ChienCoVuTru-Android.apk --clobber
           else
-            gh release create "${TAG}" ChienCoVuTru-Windows-x64.exe ChienCoVuTru-Android.apk \
+            gh release create "${TAG}" -R "${REPO}" --target "${TARGET_SHA}" ChienCoVuTru-Windows-x64.exe ChienCoVuTru-Android.apk \
               --title "Chiến Cơ Vũ Trụ 2D (${TAG})" \
               --notes "Bản đóng gói tự động từ GitHub Actions (Windows Portable .exe và Android .apk)."
           fi
