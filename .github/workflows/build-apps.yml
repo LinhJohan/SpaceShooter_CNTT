@@ -1,0 +1,220 @@
+name: Build Windows (.exe) & Android (.apk)
+
+on:
+  workflow_dispatch:
+    inputs:
+      create_release:
+        description: "Tự động tạo GitHub Release kèm file .exe và .apk"
+        type: boolean
+        default: true
+      release_tag:
+        description: "Tên phiên bản (vd: v1.0.0 — để trống sẽ tự đặt v1.0.<số lần chạy>)"
+        type: string
+        default: ""
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows-exe:
+    name: Build Windows Portable (.exe)
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Prepare Electron project and build portable .exe
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: "false"
+        run: |
+          $buildDir = Join-Path $env:RUNNER_TEMP "win-app"
+          $wwwDir = Join-Path $buildDir "www"
+          if (Test-Path $buildDir) { Remove-Item $buildDir -Recurse -Force }
+          New-Item -ItemType Directory -Path $wwwDir -Force | Out-Null
+
+          Copy-Item "index.html", "style.css", "manifest.json" -Destination $wwwDir
+          Copy-Item "js", "audio", "icons" -Destination $wwwDir -Recurse
+
+          $mainLines = @(
+            'const { app, BrowserWindow, Menu } = require("electron");',
+            'const path = require("path");',
+            '',
+            'function createWindow() {',
+            '  Menu.setApplicationMenu(null);',
+            '  const win = new BrowserWindow({',
+            '    width: 540,',
+            '    height: 780,',
+            '    minWidth: 400,',
+            '    minHeight: 620,',
+            '    title: "Chiến Cơ Vũ Trụ 2D — Nhóm 2",',
+            '    backgroundColor: "#020617",',
+            '    icon: path.join(__dirname, "www", "icons", "app.ico"),',
+            '    autoHideMenuBar: true,',
+            '    webPreferences: {',
+            '      contextIsolation: true,',
+            '      nodeIntegration: false',
+            '    }',
+            '  });',
+            '  win.loadFile(path.join(__dirname, "www", "index.html"));',
+            '}',
+            '',
+            'app.whenReady().then(() => {',
+            '  createWindow();',
+            '  app.on("activate", () => {',
+            '    if (BrowserWindow.getAllWindows().length === 0) createWindow();',
+            '  });',
+            '});',
+            '',
+            'app.on("window-all-closed", () => {',
+            '  if (process.platform !== "darwin") app.quit();',
+            '});'
+          )
+          $mainJs = $mainLines -join "`n"
+          [System.IO.File]::WriteAllText((Join-Path $buildDir "main.js"), $mainJs, [System.Text.UTF8Encoding]::new($false))
+
+          $packageObj = @{
+            name = "chien-co-vu-tru-2d"
+            version = "1.0.0"
+            description = "Game Bắn Phi Thuyền 2D — Đồ án Nhập môn CNTT (Nhóm 2)"
+            author = "Nhom 2 CNTT"
+            main = "main.js"
+            devDependencies = @{
+              electron = "^33.2.0"
+              "electron-builder" = "^25.1.8"
+            }
+            build = @{
+              appId = "vn.vinhuni.spaceshooter2d"
+              productName = "ChienCoVuTru"
+              directories = @{ output = "dist" }
+              files = @("main.js", "package.json", "www/**/*")
+              win = @{
+                target = @(@{ target = "portable"; arch = @("x64") })
+                icon = "www/icons/app.ico"
+              }
+              portable = @{
+                artifactName = "ChienCoVuTru-Windows-x64.exe"
+              }
+            }
+          }
+          $pkgJson = $packageObj | ConvertTo-Json -Depth 10
+          [System.IO.File]::WriteAllText((Join-Path $buildDir "package.json"), $pkgJson, [System.Text.UTF8Encoding]::new($false))
+
+          Set-Location $buildDir
+          npm install
+          npx electron-builder --win portable --x64
+
+      - name: Upload Windows .exe artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-exe
+          path: ${{ runner.temp }}\win-app\dist\ChienCoVuTru-Windows-x64.exe
+          if-no-files-found: error
+
+  build-android-apk:
+    name: Build Android (.apk)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: "temurin"
+          java-version: "17"
+
+      - name: Prepare Capacitor Android project and build APK
+        run: |
+          set -euo pipefail
+          BUILD_DIR="${RUNNER_TEMP}/android-app"
+          WWW_DIR="${BUILD_DIR}/www"
+          rm -rf "${BUILD_DIR}"
+          mkdir -p "${WWW_DIR}"
+
+          cp index.html style.css manifest.json "${WWW_DIR}/"
+          cp -r js audio icons "${WWW_DIR}/"
+
+          printf '%s\n' '{"name":"chien-co-vu-tru-2d","version":"1.0.0","private":true}' > "${BUILD_DIR}/package.json"
+          printf '%s\n' '{"appId":"vn.vinhuni.spaceshooter2d","appName":"Chien Co Vu Tru 2D","webDir":"www"}' > "${BUILD_DIR}/capacitor.config.json"
+
+          cd "${BUILD_DIR}"
+          npm install @capacitor/core@6 @capacitor/cli@6 @capacitor/android@6
+          npx cap add android
+          npx cap sync android
+
+          RES_DIR="${BUILD_DIR}/android/app/src/main/res"
+          rm -rf "${RES_DIR}/mipmap-anydpi-v26"
+          for dir in "${RES_DIR}"/mipmap-*; do
+            [ -d "$dir" ] || continue
+            cp "${WWW_DIR}/icons/icon-512.png" "${dir}/ic_launcher.png"
+            cp "${WWW_DIR}/icons/icon-512.png" "${dir}/ic_launcher_round.png"
+            cp "${WWW_DIR}/icons/icon-512.png" "${dir}/ic_launcher_foreground.png"
+          done
+
+          python3 -c 'import pathlib, re; p = pathlib.Path("android/app/src/main/AndroidManifest.xml"); t = p.read_text(encoding="utf-8"); p.write_text(re.sub(r"<activity\b", "<activity android:screenOrientation=\"portrait\"", t, count=1), encoding="utf-8") if "android:screenOrientation=" not in t else None'
+
+          cd "${BUILD_DIR}/android"
+          chmod +x gradlew
+          ./gradlew assembleDebug
+          cp app/build/outputs/apk/debug/app-debug.apk "${BUILD_DIR}/ChienCoVuTru-Android.apk"
+
+      - name: Upload Android .apk artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-apk
+          path: ${{ runner.temp }}/android-app/ChienCoVuTru-Android.apk
+          if-no-files-found: error
+
+  publish-release:
+    name: Publish GitHub Release
+    needs: [build-windows-exe, build-android-apk]
+    runs-on: ubuntu-latest
+    if: ${{ startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.create_release == true) }}
+    steps:
+      - name: Download built artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-files
+          merge-multiple: true
+
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_TAG: ${{ inputs.release_tag }}
+          RUN_NUM: ${{ github.run_number }}
+        run: |
+          set -euo pipefail
+          if [ "${EVENT_NAME}" = "push" ]; then
+            TAG="${REF_NAME}"
+          else
+            CLEAN_TAG="$(echo "${INPUT_TAG}" | tr -d '[:space:]')"
+            if [ -n "${CLEAN_TAG}" ]; then
+              TAG="${CLEAN_TAG}"
+            else
+              TAG="v1.0.${RUN_NUM}"
+            fi
+          fi
+
+          cd release-files
+          if gh release view "${TAG}" >/dev/null 2>&1; then
+            gh release upload "${TAG}" ChienCoVuTru-Windows-x64.exe ChienCoVuTru-Android.apk --clobber
+          else
+            gh release create "${TAG}" ChienCoVuTru-Windows-x64.exe ChienCoVuTru-Android.apk \
+              --title "Chiến Cơ Vũ Trụ 2D (${TAG})" \
+              --notes "Bản đóng gói tự động từ GitHub Actions (Windows Portable .exe và Android .apk)."
+          fi
