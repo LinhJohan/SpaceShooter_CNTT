@@ -40,11 +40,26 @@ let lastFrameTime = 0;
 let lastEnemySpawnTime = 0;
 let isPointerDown = false;
 
-// Tập các hướng đang nhấn, chống kẹt phím khi bật Unikey
-const activeActions = new Set();
+// Tách riêng phím vật lý (e.code) và gói phím Unikey/IME (tự nhả sau 180ms để chống kẹt góc)
+const pressedCodes = new Set();
+const imeActionUntil = { left: 0, right: 0, up: 0, down: 0, shoot: 0 };
 
-function resolveDirectionFromEvent(e) {
-  switch (e.code) {
+function clearKeyboardInputs() {
+  pressedCodes.clear();
+  imeActionUntil.left = 0;
+  imeActionUntil.right = 0;
+  imeActionUntil.up = 0;
+  imeActionUntil.down = 0;
+  imeActionUntil.shoot = 0;
+}
+
+function clearAllInputs() {
+  clearKeyboardInputs();
+  isPointerDown = false;
+}
+
+function resolveActionFromCode(code) {
+  switch (code) {
     case "ArrowLeft":
     case "KeyA":
       return "left";
@@ -59,25 +74,30 @@ function resolveDirectionFromEvent(e) {
       return "down";
     case "Space":
       return "shoot";
+    default:
+      return null;
   }
+}
 
-  // Fallback khi Windows Unikey/EVKey gửi phím dạng IME Packet (e.code rỗng)
-  const k = (e.key || "").toLowerCase();
+// Fallback khi Windows Unikey/EVKey gửi phím dạng IME Packet (e.code rỗng)
+function resolveActionFromImeKey(key) {
+  const k = (key || "").toLowerCase();
   if (["a", "â", "ă", "á", "à", "ả", "ã", "ạ"].includes(k)) return "left";
   if (["d", "đ"].includes(k)) return "right";
   if (["w", "ư", "ứ", "ừ", "ử", "ữ", "ự"].includes(k)) return "up";
-  if (["s"].includes(k)) return "down";
+  if (k === "s") return "down";
   if (k === " ") return "shoot";
   return null;
 }
 
 function getInputState() {
+  const now = performance.now();
   return {
-    left: activeActions.has("left"),
-    right: activeActions.has("right"),
-    up: activeActions.has("up"),
-    down: activeActions.has("down"),
-    shoot: activeActions.has("shoot") || isPointerDown
+    left: pressedCodes.has("ArrowLeft") || pressedCodes.has("KeyA") || imeActionUntil.left > now,
+    right: pressedCodes.has("ArrowRight") || pressedCodes.has("KeyD") || imeActionUntil.right > now,
+    up: pressedCodes.has("ArrowUp") || pressedCodes.has("KeyW") || imeActionUntil.up > now,
+    down: pressedCodes.has("ArrowDown") || pressedCodes.has("KeyS") || imeActionUntil.down > now,
+    shoot: pressedCodes.has("Space") || imeActionUntil.shoot > now || isPointerDown
   };
 }
 
@@ -195,8 +215,7 @@ function startNewGame() {
   if (document.activeElement instanceof HTMLElement) {
     document.activeElement.blur();
   }
-  activeActions.clear();
-  isPointerDown = false;
+  clearAllInputs();
 
   sound.ensureContext();
   currentDifficulty = ui.getSelectedDifficulty();
@@ -235,8 +254,7 @@ function startNewGame() {
 }
 
 function togglePause() {
-  activeActions.clear();
-  isPointerDown = false;
+  clearAllInputs();
 
   if (gameState === "playing") {
     gameState = "paused";
@@ -251,8 +269,7 @@ function togglePause() {
 }
 
 function returnToMainMenu() {
-  activeActions.clear();
-  isPointerDown = false;
+  clearAllInputs();
   gameState = "start";
   sound.stopMusic();
   ui.hideNowPlaying();
@@ -271,8 +288,7 @@ function returnToMainMenu() {
 
 function triggerGameOver() {
   gameState = "gameover";
-  activeActions.clear();
-  isPointerDown = false;
+  clearAllInputs();
   sound.stopMusic();
   ui.hideNowPlaying();
 
@@ -560,10 +576,16 @@ window.addEventListener(
       return;
     }
 
-    const action = resolveDirectionFromEvent(e);
-    if (action) {
+    const codeAction = resolveActionFromCode(e.code);
+    if (codeAction) {
       e.preventDefault();
-      activeActions.add(action);
+      pressedCodes.add(e.code);
+    } else if (!e.code) {
+      const imeAction = resolveActionFromImeKey(e.key);
+      if (imeAction) {
+        e.preventDefault();
+        imeActionUntil[imeAction] = performance.now() + 180;
+      }
     }
 
     if (e.code === "KeyF" || (e.key || "").toLowerCase() === "f") {
@@ -590,17 +612,25 @@ window.addEventListener(
       return;
     }
 
-    const action = resolveDirectionFromEvent(e);
+    if (e.code) {
+      pressedCodes.delete(e.code);
+    }
+
+    const action = resolveActionFromCode(e.code) || resolveActionFromImeKey(e.key);
     if (action) {
-      activeActions.delete(action);
+      imeActionUntil[action] = 0;
     }
   },
   { capture: true }
 );
 
-window.addEventListener("blur", () => {
-  activeActions.clear();
-  isPointerDown = false;
+window.addEventListener("blur", clearAllInputs);
+window.addEventListener("pointercancel", clearAllInputs);
+window.addEventListener("contextmenu", clearAllInputs);
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) {
+    clearAllInputs();
+  }
 });
 
 function getCanvasCoordinates(clientX, clientY) {
@@ -616,6 +646,7 @@ function getCanvasCoordinates(clientX, clientY) {
 canvas.addEventListener("pointerdown", (e) => {
   if (gameState !== "playing") return;
   sound.ensureContext();
+  clearKeyboardInputs();
   isPointerDown = true;
   const pos = getCanvasCoordinates(e.clientX, e.clientY);
   player.moveTo(pos.x, pos.y);
@@ -623,6 +654,10 @@ canvas.addEventListener("pointerdown", (e) => {
 
 canvas.addEventListener("pointermove", (e) => {
   if (gameState !== "playing" || !isPointerDown) return;
+  if (e.pointerType === "mouse" && (e.buttons & 1) === 0) {
+    isPointerDown = false;
+    return;
+  }
   const pos = getCanvasCoordinates(e.clientX, e.clientY);
   player.moveTo(pos.x, pos.y);
 });
