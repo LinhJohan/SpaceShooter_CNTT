@@ -24,6 +24,7 @@ const GAME_CONFIG = {
   ENEMY: {
     BASE_SPAWN_MS: 1100,        // Tốc độ sinh quái ban đầu
     MIN_SPAWN_MS: 380,          // Nhanh nhất khi lên wave cao
+    FIRST_WAVE: 3,             // Quái zigzag bắt đầu xuất hiện từ đợt 3
     SCORE_PER_KILL: 10
   },
 
@@ -63,7 +64,7 @@ const GAME_CONFIG = {
 
   // Thông số Boss xuất hiện định kỳ
   BOSS: {
-    EVERY_WAVES: 5,             // Mỗi 5 đợt gặp Boss 1 lần
+    EVERY_WAVES: 10,            // Boss xuất hiện từ đợt 10, sau đó mỗi 10 đợt
     WIDTH: 112,
     HEIGHT: 76,
     BASE_HP: 36,
@@ -71,6 +72,10 @@ const GAME_CONFIG = {
     SPEED_X: 2.2,
     SHOOT_INTERVAL_MS: 1150,
     BULLET_SPEED: 4.4,
+    LASER_INTERVAL_MS: 6500,   // Thời gian giữa hai lần chuẩn bị Laser
+    LASER_WARNING_MS: 900,     // Thời gian cảnh báo trước khi bắn
+    LASER_ACTIVE_MS: 700,      // Thời gian tia Laser gây sát thương
+    LASER_WIDTH: 30,
     SCORE_REWARD: 150
   },
 
@@ -80,7 +85,8 @@ const GAME_CONFIG = {
     SPEED_Y: 2.1,
     DROP_CHANCE: 0.22,          // 22% rơi vật phẩm khi diệt quái
     WEAPON_DURATION_MS: 10000,  // Đạn nâng cấp giữ trong 10 giây
-    SHIELD_DURATION_MS: 8000    // Khiên bảo vệ giữ trong 8 giây
+    SHIELD_DURATION_MS: 8000,   // Khiên bảo vệ giữ trong 8 giây
+    MAGNET_DURATION_MS: 9000   // Nam châm hút vật phẩm trong 9 giây
   },
 
   // Khóa lưu trữ trên trình duyệt (localStorage)

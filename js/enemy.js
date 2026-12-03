@@ -139,7 +139,13 @@ class EnemyBullet {
   }
 }
 
-// Chiến hạm Boss xuất hiện mỗi 5 đợt
+// Kiểm tra va chạm hình chữ nhật cho tia Laser của Boss.
+function isRectOverlapForLaser(a, b) {
+  return a.x < b.x + b.width && a.x + a.width > b.x &&
+    a.y < b.y + b.height && a.y + a.height > b.y;
+}
+
+// Chiến hạm Boss
 class Boss {
   constructor(wave, bossIndex, diffConfig) {
     this.wave = wave;
@@ -162,6 +168,10 @@ class Boss {
     this.scoreValue = Math.round(GAME_CONFIG.BOSS.SCORE_REWARD * diffConfig.scoreMul);
     this.lastShotTime = 0;
     this.shotCounter = 0;
+    this.lastLaserTime = 0;
+    this.laserWarningUntil = 0;
+    this.laserActiveUntil = 0;
+    this.laserX = this.x + this.width / 2;
     this.hitFlashUntil = 0;
     this.active = true;
   }
@@ -177,6 +187,7 @@ class Boss {
         this.y = this.targetY;
         this.state = "fighting";
         this.lastShotTime = currentTime - 300;
+        this.lastLaserTime = currentTime;
       }
       return;
     }
@@ -194,6 +205,16 @@ class Boss {
 
     this.hoverPhase += 0.05 * dtFactor;
     this.y = this.targetY + Math.sin(this.hoverPhase) * 8;
+
+    // Laser: cảnh báo trước, sau đó tia sáng gây sát thương trong thời gian ngắn.
+    if (this.laserWarningUntil && currentTime >= this.laserWarningUntil && currentTime < this.laserActiveUntil) {
+      // Tia đang hoạt động.
+    } else if (currentTime >= this.laserActiveUntil && currentTime - this.lastLaserTime >= GAME_CONFIG.BOSS.LASER_INTERVAL_MS) {
+      this.laserX = this.x + this.width / 2;
+      this.laserWarningUntil = currentTime + GAME_CONFIG.BOSS.LASER_WARNING_MS;
+      this.laserActiveUntil = this.laserWarningUntil + GAME_CONFIG.BOSS.LASER_ACTIVE_MS;
+      this.lastLaserTime = currentTime;
+    }
 
     // Bắn đạn theo chu kỳ
     const shootInterval = this.isEnraged()
@@ -243,6 +264,25 @@ class Boss {
     }
   }
 
+  isLaserWarning(currentTime) {
+    return currentTime < this.laserWarningUntil && this.laserWarningUntil > 0;
+  }
+
+  isLaserActive(currentTime) {
+    return currentTime >= this.laserWarningUntil && currentTime < this.laserActiveUntil;
+  }
+
+  laserHits(player, currentTime) {
+    if (!this.isLaserActive(currentTime)) return false;
+    const beam = {
+      x: this.laserX - GAME_CONFIG.BOSS.LASER_WIDTH / 2,
+      y: this.y + this.height - 4,
+      width: GAME_CONFIG.BOSS.LASER_WIDTH,
+      height: GAME_CONFIG.CANVAS_HEIGHT
+    };
+    return isRectOverlapForLaser(player, beam);
+  }
+
   hit(currentTime) {
     this.hp -= 1;
     this.hitFlashUntil = currentTime + 70;
@@ -260,6 +300,21 @@ class Boss {
     const enraged = this.isEnraged();
 
     ctx.save();
+
+    // Tia Laser có vạch cảnh báo để người chơi kịp né.
+    if (this.isLaserWarning(currentTime)) {
+      ctx.fillStyle = "rgba(248, 113, 113, 0.28)";
+      ctx.fillRect(this.laserX - GAME_CONFIG.BOSS.LASER_WIDTH / 2, this.y + this.height - 4,
+        GAME_CONFIG.BOSS.LASER_WIDTH, GAME_CONFIG.CANVAS_HEIGHT);
+    } else if (this.isLaserActive(currentTime)) {
+      ctx.fillStyle = "rgba(239, 68, 68, 0.28)";
+      ctx.fillRect(this.laserX - GAME_CONFIG.BOSS.LASER_WIDTH / 2 - 5, this.y + this.height - 4,
+        GAME_CONFIG.BOSS.LASER_WIDTH + 10, GAME_CONFIG.CANVAS_HEIGHT);
+      ctx.fillStyle = "#fecaca";
+      ctx.shadowColor = "#ef4444";
+      ctx.shadowBlur = 18;
+      ctx.fillRect(this.laserX - 5, this.y + this.height - 4, 10, GAME_CONFIG.CANVAS_HEIGHT);
+    }
 
     // Cánh kép chiến hạm Boss
     ctx.fillStyle = isFlashing ? "#fde047" : enraged ? "#991b1b" : "#7e22ce";
@@ -340,8 +395,15 @@ class PowerUp {
     this.active = true;
   }
 
-  update(dtFactor) {
-    this.y += this.speedY * dtFactor;
+  update(dtFactor, player = null, magnetActive = false) {
+    if (magnetActive && player) {
+      const targetX = player.x + player.width / 2 - this.width / 2;
+      const targetY = player.y + player.height / 2 - this.height / 2;
+      this.x += (targetX - this.x) * Math.min(0.12 * dtFactor, 1);
+      this.y += (targetY - this.y) * Math.min(0.12 * dtFactor, 1);
+    } else {
+      this.y += this.speedY * dtFactor;
+    }
     this.pulse += 0.1 * dtFactor;
     if (this.y > GAME_CONFIG.CANVAS_HEIGHT + 24) {
       this.active = false;
@@ -361,6 +423,12 @@ class PowerUp {
     } else if (this.type === "shield") {
       color = "#22d3ee";
       label = "S";
+    } else if (this.type === "bomb") {
+      color = "#f97316";
+      label = "B";
+    } else if (this.type === "magnet") {
+      color = "#e879f9";
+      label = "M";
     }
 
     ctx.save();
