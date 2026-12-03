@@ -201,8 +201,8 @@ class Enemy {
     this.y += (this.speedY * 1.25) * dtFactor;
   }
 
-  hit() {
-    this.hp -= 1;
+  hit(damage = 1) {
+    this.hp -= damage;
     if (this.hp <= 0) {
       this.active = false;
       return true;
@@ -548,8 +548,8 @@ class Boss {
     }
   }
 
-  hit(currentTime) {
-    this.hp -= 1;
+  hit(currentTime, damage = 1) {
+    this.hp -= damage;
     this.hitFlashUntil = currentTime + 70;
     if (this.hp <= 0) {
       this.active = false;
@@ -645,9 +645,25 @@ class PowerUp {
     this.active = true;
   }
 
-  update(dtFactor) {
+  update(dtFactor, player = null) {
     this.y += this.speedY * dtFactor;
     this.pulse += 0.1 * dtFactor;
+
+    if (player && player.magnetRadius > 0) {
+      const px = player.x + player.width / 2;
+      const py = player.y + player.height / 2;
+      const cx = this.x + this.width / 2;
+      const cy = this.y + this.height / 2;
+      const dx = px - cx;
+      const dy = py - cy;
+      const dist = Math.hypot(dx, dy);
+      if (dist > 1 && dist <= player.magnetRadius) {
+        const pull = 5.5 * dtFactor;
+        this.x += (dx / dist) * pull;
+        this.y += (dy / dist) * pull;
+      }
+    }
+
     if (this.y > GAME_CONFIG.CANVAS_HEIGHT + 24) {
       this.active = false;
     }

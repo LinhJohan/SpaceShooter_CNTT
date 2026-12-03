@@ -34,6 +34,8 @@ let bossCount = 0;
 let bossesDefeated = 0;
 let nextBossWave = GAME_CONFIG.BOSS.EVERY_WAVES;
 let bossWarningUntil = 0;
+let pendingUpgradeAt = 0;
+let currentUpgradeChoices = [];
 let scoreSavedForCurrentRun = false;
 
 let lastFrameTime = 0;
@@ -235,6 +237,8 @@ function startNewGame() {
   bossesDefeated = 0;
   nextBossWave = GAME_CONFIG.BOSS.EVERY_WAVES;
   bossWarningUntil = 0;
+  pendingUpgradeAt = 0;
+  currentUpgradeChoices = [];
   scoreSavedForCurrentRun = false;
 
   score = 0;
@@ -271,6 +275,8 @@ function togglePause() {
 
 function returnToMainMenu() {
   clearAllInputs();
+  pendingUpgradeAt = 0;
+  currentUpgradeChoices = [];
   gameState = "start";
   sound.stopMusic();
   ui.hideNowPlaying();
@@ -307,6 +313,8 @@ function pickEndlessEnemyType(waveNum, tier) {
 function triggerGameOver() {
   gameState = "gameover";
   clearAllInputs();
+  pendingUpgradeAt = 0;
+  currentUpgradeChoices = [];
   sound.stopMusic();
   ui.hideNowPlaying();
 
@@ -321,17 +329,64 @@ function triggerGameOver() {
   });
 }
 
+function applyUpgradeChoice(upgrade) {
+  if (gameState !== "upgrade" || !upgrade) return;
+  const now = performance.now();
+  const lv = player.applyPermanentUpgrade(upgrade.id, now);
+  player.invincibleUntil = Math.max(player.invincibleUntil, now + 1500);
+  currentUpgradeChoices = [];
+
+  sound.playPowerUp("weapon");
+  addFloatingText(
+    player.x + player.width / 2,
+    player.y - 16,
+    `${upgrade.icon} ${upgrade.name} (Lv.${lv})`,
+    "#fde047"
+  );
+  ui.updateHUD(score, highScore, wave, player.hp, player.maxHp);
+
+  gameState = "playing";
+  lastFrameTime = now;
+  lastEnemySpawnTime = now;
+  sound.resumeMusic();
+  ui.showScreen("playing");
+}
+
+function openUpgradeModal() {
+  pendingUpgradeAt = 0;
+  clearAllInputs();
+  currentUpgradeChoices = rollUpgradeChoices(player.upgrades, bossesDefeated, 3);
+  gameState = "upgrade";
+  sound.pauseMusic();
+  ui.showScreen("upgrade", {
+    choices: currentUpgradeChoices,
+    owned: player.upgrades,
+    bossNumber: bossesDefeated,
+    onPick: applyUpgradeChoice
+  });
+}
+
 function updateGame(currentTime, dtFactor) {
-  const didShoot = player.update(getInputState(), currentTime, dtFactor);
+  const { didShoot, autoShieldTriggered } = player.update(getInputState(), currentTime, dtFactor);
   if (didShoot) {
     sound.playShoot(player.weaponLevel);
+  }
+  if (autoShieldTriggered) {
+    sound.playPowerUp("shield");
+    addFloatingText(player.x + player.width / 2, player.y - 12, "KHIÊN TÁI TẠO!", "#22d3ee");
+  }
+
+  // Mở màn hình chọn nâng cấp sau khi hạ Boss 1.2 giây
+  if (pendingUpgradeAt > 0 && currentTime >= pendingUpgradeAt) {
+    openUpgradeModal();
+    return;
   }
 
   // Tăng wave mỗi 100 điểm
   wave = Math.floor(score / 100) + 1;
 
-  // Triệu hồi Boss mỗi 5 wave
-  if (wave >= nextBossWave && !boss) {
+  // Triệu hồi Boss mỗi 5 wave (sau khi đã chọn xong thẻ nâng cấp trước đó)
+  if (wave >= nextBossWave && !boss && pendingUpgradeAt === 0) {
     bossCount += 1;
     boss = new Boss(wave, bossCount);
     bossWarningUntil = currentTime + 2200;
@@ -340,8 +395,8 @@ function updateGame(currentTime, dtFactor) {
     sound.setBossMusic(true);
   }
 
-  // Chỉ sinh quái thường khi chưa có Boss
-  if (!boss) {
+  // Chỉ sinh quái thường khi chưa có Boss và không đang chờ mở bảng chọn thẻ
+  if (!boss && pendingUpgradeAt === 0) {
     const endlessCfg = GAME_CONFIG.ENDLESS;
     const spawnInterval = Math.max(
       endlessCfg.MIN_SPAWN_MS,
@@ -367,7 +422,7 @@ function updateGame(currentTime, dtFactor) {
     eb.update(dtFactor, currentTime, player);
   }
   for (const p of powerUps) {
-    p.update(dtFactor);
+    p.update(dtFactor, player);
   }
 
   // Va chạm đạn người chơi với quái thường và Boss
@@ -375,10 +430,16 @@ function updateGame(currentTime, dtFactor) {
     if (!bullet.active) continue;
 
     for (const enemy of enemies) {
-      if (!enemy.active) continue;
+      if (!enemy.active || bullet.hitTargets.has(enemy)) continue;
       if (isColliding(bullet, enemy, 2)) {
-        bullet.active = false;
-        const destroyed = enemy.hit();
+        bullet.hitTargets.add(enemy);
+        if (bullet.pierceLeft > 0) {
+          bullet.pierceLeft -= 1;
+        } else {
+          bullet.active = false;
+        }
+
+        const destroyed = enemy.hit(bullet.damage);
         const ex = enemy.x + enemy.width / 2;
         const ey = enemy.y + enemy.height / 2;
 
@@ -402,14 +463,14 @@ function updateGame(currentTime, dtFactor) {
           spawnExplosion(bullet.x, bullet.y, "#fde047", 5);
           sound.playHit();
         }
-        break;
+        if (!bullet.active) break;
       }
     }
 
     if (bullet.active && boss && boss.active && boss.state === "fighting") {
       if (isColliding(bullet, boss, 4)) {
         bullet.active = false;
-        const bossDied = boss.hit(currentTime);
+        const bossDied = boss.hit(currentTime, bullet.damage);
         if (bossDied) {
           const bx = boss.x + boss.width / 2;
           const by = boss.y + boss.height / 2;
@@ -419,6 +480,7 @@ function updateGame(currentTime, dtFactor) {
           updateHighScoreIfNeeded();
           bossesDefeated += 1;
           nextBossWave += GAME_CONFIG.BOSS.EVERY_WAVES;
+          pendingUpgradeAt = currentTime + 1200;
 
           spawnExplosion(bx, by, "#f97316", 36);
           spawnExplosion(bx, by, "#fde047", 24);
@@ -447,7 +509,7 @@ function updateGame(currentTime, dtFactor) {
   // Va chạm quái thường với phi thuyền
   for (const enemy of enemies) {
     if (!enemy.active) continue;
-    if (isColliding(player, enemy, 6)) {
+    if (isColliding(player, enemy, 6 + player.hitboxShrink)) {
       enemy.active = false;
       spawnExplosion(enemy.x + enemy.width / 2, enemy.y + enemy.height / 2, "#ef4444", 16);
       if (handlePlayerHit(currentTime)) return;
@@ -457,7 +519,7 @@ function updateGame(currentTime, dtFactor) {
   // Va chạm đạn địch với phi thuyền
   for (const eb of enemyBullets) {
     if (!eb.active) continue;
-    if (isColliding(player, eb, 4)) {
+    if (isColliding(player, eb, 4 + player.hitboxShrink)) {
       eb.active = false;
       spawnExplosion(eb.x + eb.radius, eb.y + eb.radius, eb.color, 8);
       if (handlePlayerHit(currentTime)) return;
@@ -556,12 +618,35 @@ function drawBossWarning(currentTime) {
   ctx.restore();
 }
 
+function drawOwnedUpgradeBadges() {
+  const entries = UPGRADE_POOL.filter((u) => (player.upgrades[u.id] || 0) > 0);
+  if (entries.length === 0) return;
+
+  ctx.save();
+  ctx.font = "bold 11px Segoe UI, sans-serif";
+  ctx.textAlign = "right";
+  const text = entries
+    .map((u) => {
+      const lv = player.upgrades[u.id];
+      return lv > 1 ? `${u.icon}x${lv}` : u.icon;
+    })
+    .join(" ");
+  const textW = ctx.measureText(text).width;
+  const x = GAME_CONFIG.CANVAS_WIDTH - 12;
+  const y = GAME_CONFIG.CANVAS_HEIGHT - 14;
+  ctx.fillStyle = "rgba(15, 23, 42, 0.78)";
+  ctx.fillRect(x - textW - 12, y - 13, textW + 16, 18);
+  ctx.fillStyle = "#e2e8f0";
+  ctx.fillText(text, x - 4, y);
+  ctx.restore();
+}
+
 function drawGame(currentTime, dtFactor) {
   ctx.clearRect(0, 0, GAME_CONFIG.CANVAS_WIDTH, GAME_CONFIG.CANVAS_HEIGHT);
 
   spaceBg.updateAndDraw(ctx, dtFactor, gameState === "playing");
 
-  if (gameState === "playing" || gameState === "paused") {
+  if (gameState === "playing" || gameState === "paused" || gameState === "upgrade") {
     for (const item of powerUps) {
       item.draw(ctx);
     }
@@ -583,6 +668,7 @@ function drawGame(currentTime, dtFactor) {
     }
 
     drawActivePowerUpIndicators(currentTime);
+    drawOwnedUpgradeBadges();
     drawBossWarning(currentTime);
   }
 }
@@ -607,6 +693,18 @@ window.addEventListener(
   "keydown",
   (e) => {
     if (e.target && (e.target.tagName === "INPUT" || e.target.tagName === "TEXTAREA")) {
+      return;
+    }
+
+    if (gameState === "upgrade") {
+      let pickIdx = -1;
+      if (e.code === "Digit1" || e.code === "Numpad1") pickIdx = 0;
+      else if (e.code === "Digit2" || e.code === "Numpad2") pickIdx = 1;
+      else if (e.code === "Digit3" || e.code === "Numpad3") pickIdx = 2;
+      if (pickIdx >= 0 && currentUpgradeChoices[pickIdx]) {
+        e.preventDefault();
+        applyUpgradeChoice(currentUpgradeChoices[pickIdx]);
+      }
       return;
     }
 

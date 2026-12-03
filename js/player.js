@@ -1,8 +1,13 @@
-// Lớp Đạn của người chơi (hỗ trợ bay thẳng và bay chéo khi nâng cấp đa tia)
+// Lớp Đạn của người chơi (hỗ trợ bay thẳng, bay chéo, đạn xuyên & đạn cường hóa)
 class PlayerBullet {
-  constructor(x, y, vx = 0, vy = -GAME_CONFIG.BULLET.SPEED, color = "#38bdf8") {
-    this.width = GAME_CONFIG.BULLET.WIDTH;
-    this.height = GAME_CONFIG.BULLET.HEIGHT;
+  constructor(x, y, vx = 0, vy = -GAME_CONFIG.BULLET.SPEED, color = "#38bdf8", opts = {}) {
+    this.damage = opts.damage || 1;
+    this.pierceLeft = opts.pierce || 0;
+    this.hitTargets = new Set();
+    this.isDrone = Boolean(opts.isDrone);
+
+    this.width = this.isDrone ? 4 : GAME_CONFIG.BULLET.WIDTH + (this.damage > 1 ? 2 : 0);
+    this.height = this.isDrone ? 13 : GAME_CONFIG.BULLET.HEIGHT + (this.pierceLeft > 0 ? 3 : 0);
     this.x = x - this.width / 2;
     this.y = y;
     this.vx = vx;
@@ -27,15 +32,13 @@ class PlayerBullet {
 
   draw(ctx) {
     ctx.save();
-    // Vẽ tia laser sáng
     ctx.fillStyle = this.color;
     ctx.shadowColor = this.color;
-    ctx.shadowBlur = 8;
+    ctx.shadowBlur = this.damage > 1 || this.pierceLeft > 0 ? 12 : 8;
     ctx.fillRect(this.x, this.y, this.width, this.height);
 
-    // Lõi trắng giữa viên đạn
-    ctx.fillStyle = "#ffffff";
-    ctx.fillRect(this.x + 1, this.y + 2, this.width - 2, this.height - 4);
+    ctx.fillStyle = this.pierceLeft > 0 ? "#fef08a" : "#ffffff";
+    ctx.fillRect(this.x + 1, this.y + 2, Math.max(1, this.width - 2), Math.max(2, this.height - 4));
     ctx.restore();
   }
 }
@@ -64,7 +67,7 @@ class Player {
     this.setBaseHp(diffConfig.playerMaxHp);
   }
 
-  // Áp dụng chỉ số mẫu phi thuyền (gọi SAU applyDifficulty)
+  // Áp dụng chỉ số mẫu phi thuyền (gọi SAU setBaseHp)
   applyShip(ship) {
     this.ship = ship;
     this.speed = GAME_CONFIG.PLAYER.SPEED * ship.speedMul;
@@ -82,6 +85,50 @@ class Player {
     this.lastShotTime = 0;
     this.invincibleUntil = 0;
     this.bullets = [];
+
+    // Nâng cấp vĩnh viễn trong ván (Roguelite)
+    this.upgrades = {};
+    this.fireRateMul = 1;
+    this.droneCount = 0;
+    this.pierceBonus = 0;
+    this.bulletDamage = 1;
+    this.autoShieldCooldownMs = 0;
+    this.nextAutoShieldAt = 0;
+    this.magnetRadius = 0;
+    this.powerupDurationBonusMs = 0;
+    this.speedBonusMul = 1;
+    this.hitboxShrink = 0;
+  }
+
+  applyPermanentUpgrade(upgradeId, currentTime) {
+    this.upgrades[upgradeId] = (this.upgrades[upgradeId] || 0) + 1;
+    const level = this.upgrades[upgradeId];
+
+    if (upgradeId === "rapid_core") {
+      this.fireRateMul *= 0.85;
+    } else if (upgradeId === "wing_drone") {
+      this.droneCount = Math.min(2, level);
+    } else if (upgradeId === "piercing") {
+      this.pierceBonus += 1;
+    } else if (upgradeId === "power_core") {
+      this.bulletDamage += 1;
+    } else if (upgradeId === "hull_armor") {
+      this.maxHp += 1;
+      this.hp = Math.min(this.maxHp, this.hp + 2);
+    } else if (upgradeId === "auto_shield") {
+      this.autoShieldCooldownMs = level >= 2 ? 12000 : 18000;
+      if (!this.hasShield(currentTime)) {
+        this.activateShield(currentTime);
+      }
+      this.nextAutoShieldAt = currentTime + this.autoShieldCooldownMs;
+    } else if (upgradeId === "magnet_core") {
+      this.magnetRadius = level >= 2 ? 240 : 145;
+      this.powerupDurationBonusMs += 3000;
+    } else if (upgradeId === "thruster") {
+      this.speedBonusMul *= 1.15;
+      this.hitboxShrink = Math.min(4, level * 2);
+    }
+    return level;
   }
 
   clampPosition() {
@@ -103,12 +150,12 @@ class Player {
 
   upgradeWeapon(currentTime) {
     this.weaponLevel = Math.min(3, this.weaponLevel + 1);
-    this.weaponBoostUntil = currentTime + GAME_CONFIG.POWERUP.WEAPON_DURATION_MS;
+    this.weaponBoostUntil = currentTime + GAME_CONFIG.POWERUP.WEAPON_DURATION_MS + this.powerupDurationBonusMs;
     return this.weaponLevel;
   }
 
   activateShield(currentTime) {
-    this.shieldUntil = currentTime + GAME_CONFIG.POWERUP.SHIELD_DURATION_MS;
+    this.shieldUntil = currentTime + GAME_CONFIG.POWERUP.SHIELD_DURATION_MS + this.powerupDurationBonusMs;
   }
 
   heal(amount = 1) {
@@ -125,23 +172,47 @@ class Player {
     const cx = this.x + this.width / 2;
     const topY = this.y - 6;
     const speed = GAME_CONFIG.BULLET.SPEED;
+    const opts = { damage: this.bulletDamage, pierce: this.pierceBonus };
 
     if (this.weaponLevel === 1) {
-      this.bullets.push(new PlayerBullet(cx, topY, 0, -speed, "#38bdf8"));
+      const col = this.bulletDamage > 1 ? "#f97316" : "#38bdf8";
+      this.bullets.push(new PlayerBullet(cx, topY, 0, -speed, col, opts));
     } else if (this.weaponLevel === 2) {
-      this.bullets.push(new PlayerBullet(cx - 11, topY + 4, 0, -speed, "#facc15"));
-      this.bullets.push(new PlayerBullet(cx + 11, topY + 4, 0, -speed, "#facc15"));
+      this.bullets.push(new PlayerBullet(cx - 11, topY + 4, 0, -speed, "#facc15", opts));
+      this.bullets.push(new PlayerBullet(cx + 11, topY + 4, 0, -speed, "#facc15", opts));
     } else {
-      this.bullets.push(new PlayerBullet(cx, topY, 0, -speed, "#f472b6"));
-      this.bullets.push(new PlayerBullet(cx - 10, topY + 6, -1.7, -speed * 0.96, "#f472b6"));
-      this.bullets.push(new PlayerBullet(cx + 10, topY + 6, 1.7, -speed * 0.96, "#f472b6"));
+      this.bullets.push(new PlayerBullet(cx, topY, 0, -speed, "#f472b6", opts));
+      this.bullets.push(new PlayerBullet(cx - 10, topY + 6, -1.7, -speed * 0.96, "#f472b6", opts));
+      this.bullets.push(new PlayerBullet(cx + 10, topY + 6, 1.7, -speed * 0.96, "#f472b6", opts));
+    }
+
+    // Đạn phụ từ Vệ Tinh Hộ Vệ
+    if (this.droneCount > 0) {
+      const droneOpts = {
+        damage: Math.max(1, Math.ceil(this.bulletDamage * 0.7)),
+        pierce: this.pierceBonus,
+        isDrone: true
+      };
+      this.bullets.push(new PlayerBullet(this.x - 12, this.y + 12, 0, -speed * 1.05, "#2dd4bf", droneOpts));
+      if (this.droneCount >= 2) {
+        this.bullets.push(
+          new PlayerBullet(this.x + this.width + 12, this.y + 12, 0, -speed * 1.05, "#2dd4bf", droneOpts)
+        );
+      }
     }
   }
 
   update(inputState, currentTime, dtFactor) {
-    // Hạ cấp đạn về 1 khi hết thời gian nâng cấp
     if (this.weaponLevel > 1 && currentTime >= this.weaponBoostUntil) {
       this.weaponLevel = 1;
+    }
+
+    // Tự tái tạo khiên bảo vệ nếu có Lõi Khiên Tái Tạo
+    let autoShieldTriggered = false;
+    if (this.autoShieldCooldownMs > 0 && !this.hasShield(currentTime) && currentTime >= this.nextAutoShieldAt) {
+      this.activateShield(currentTime);
+      this.nextAutoShieldAt = currentTime + this.autoShieldCooldownMs;
+      autoShieldTriggered = true;
     }
 
     let moveX = 0;
@@ -152,34 +223,33 @@ class Player {
     if (inputState.up) moveY -= 1;
     if (inputState.down) moveY += 1;
 
-    // Chuẩn hóa đường chéo để đi chéo không nhanh hơn đi thẳng
     if (moveX !== 0 && moveY !== 0) {
       const invSqrt2 = 0.7071;
       moveX *= invSqrt2;
       moveY *= invSqrt2;
     }
 
-    this.x += moveX * this.speed * dtFactor;
-    this.y += moveY * this.speed * dtFactor;
+    const activeSpeed = this.speed * this.speedBonusMul;
+    this.x += moveX * activeSpeed * dtFactor;
+    this.y += moveY * activeSpeed * dtFactor;
     this.clampPosition();
 
-    // Bắn đạn khi bật Tự bắn, hoặc khi giữ Space / giữ chuột
+    const effectiveCooldown = Math.max(60, this.shootCooldown * this.fireRateMul);
     let didShoot = false;
     if (this.autoFire || inputState.shoot) {
-      if (currentTime - this.lastShotTime >= this.shootCooldown) {
+      if (currentTime - this.lastShotTime >= effectiveCooldown) {
         this.spawnBullets();
         this.lastShotTime = currentTime;
         didShoot = true;
       }
     }
 
-    // Cập nhật vị trí toàn bộ đạn đang bay
     for (const bullet of this.bullets) {
       bullet.update(dtFactor);
     }
     this.bullets = this.bullets.filter((b) => b.active);
 
-    return didShoot;
+    return { didShoot, autoShieldTriggered };
   }
 
   takeDamage(currentTime) {
@@ -189,11 +259,37 @@ class Player {
     if (this.hasShield(currentTime)) {
       this.shieldUntil = 0;
       this.invincibleUntil = currentTime + 650;
+      if (this.autoShieldCooldownMs > 0) {
+        this.nextAutoShieldAt = currentTime + this.autoShieldCooldownMs;
+      }
       return "shield";
     }
     this.hp = Math.max(0, this.hp - 1);
     this.invincibleUntil = currentTime + GAME_CONFIG.PLAYER.INVINCIBLE_MS;
+    if (this.autoShieldCooldownMs > 0) {
+      this.nextAutoShieldAt = currentTime + this.autoShieldCooldownMs;
+    }
     return "damaged";
+  }
+
+  drawDrone(ctx, dx, dy) {
+    ctx.save();
+    ctx.fillStyle = "#14b8a6";
+    ctx.shadowColor = "#2dd4bf";
+    ctx.shadowBlur = 8;
+    ctx.beginPath();
+    ctx.moveTo(dx, dy - 8);
+    ctx.lineTo(dx + 7, dy + 6);
+    ctx.lineTo(dx, dy + 3);
+    ctx.lineTo(dx - 7, dy + 6);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.fillStyle = "#ccfbf1";
+    ctx.beginPath();
+    ctx.arc(dx, dy, 2.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
   }
 
   draw(ctx, currentTime) {
@@ -201,22 +297,27 @@ class Player {
       bullet.draw(ctx);
     }
 
-    // Nhấp nháy khi vừa bị trúng đạn
     if (currentTime < this.invincibleUntil && Math.floor(currentTime / 90) % 2 === 0) {
       return;
     }
 
     const cx = this.x + this.width / 2;
     const cy = this.y + this.height / 2;
-    const top = this.y;
-    const bottom = this.y + this.height;
 
     ctx.save();
 
-    // Cấp vũ khí 2-3 đổi màu tàu; cấp 1 dùng màu riêng của mẫu tàu
     const wingColor = this.weaponLevel === 3 ? "#db2777" : this.weaponLevel === 2 ? "#ca8a04" : this.ship.wing;
     const bodyColor = this.weaponLevel === 3 ? "#f472b6" : this.weaponLevel === 2 ? "#facc15" : this.ship.body;
     drawShipShape(ctx, this.ship, this.x, this.y, this.width, this.height, { wing: wingColor, body: bodyColor });
+
+    // Vẽ Vệ Tinh Hộ Vệ bên cánh
+    if (this.droneCount > 0) {
+      const bob = Math.sin(currentTime / 180) * 3;
+      this.drawDrone(ctx, this.x - 12, this.y + 22 + bob);
+      if (this.droneCount >= 2) {
+        this.drawDrone(ctx, this.x + this.width + 12, this.y + 22 - bob);
+      }
+    }
 
     // Vòng khiên bảo vệ nếu đang bật
     if (this.hasShield(currentTime)) {

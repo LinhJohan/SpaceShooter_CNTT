@@ -99,6 +99,9 @@ class GameUI {
     this.startScreen = document.getElementById("startScreen");
     this.pauseScreen = document.getElementById("pauseScreen");
     this.settingsScreen = document.getElementById("settingsScreen");
+    this.upgradeScreen = document.getElementById("upgradeScreen");
+    this.upgradeCards = document.getElementById("upgradeCards");
+    this.upgradeSubtitle = document.getElementById("upgradeSubtitle");
     this.gameOverScreen = document.getElementById("gameOverScreen");
 
     this.finalScoreText = document.getElementById("finalScoreText");
@@ -513,11 +516,69 @@ class GameUI {
     }
   }
 
+  renderUpgradeChoices(choices, ownedMap, bossNumber, onPick) {
+    if (!this.upgradeCards) return;
+    while (this.upgradeCards.firstChild) {
+      this.upgradeCards.removeChild(this.upgradeCards.firstChild);
+    }
+    if (this.upgradeSubtitle) {
+      this.upgradeSubtitle.textContent = `Phần thưởng hạ Boss #${bossNumber} — Chọn 1 thẻ giữ suốt ván`;
+    }
+
+    choices.forEach((u, index) => {
+      const currentLv = ownedMap[u.id] || 0;
+      const nextLv = currentLv + 1;
+      const card = document.createElement("button");
+      card.type = "button";
+      card.className = "upgrade-card" + (u.rarity === "rare" ? " rare" : "");
+
+      const keyBadge = document.createElement("span");
+      keyBadge.className = "upgrade-key";
+      keyBadge.textContent = String(index + 1);
+
+      const iconSpan = document.createElement("span");
+      iconSpan.className = "upgrade-icon";
+      iconSpan.textContent = u.icon;
+
+      const body = document.createElement("span");
+      body.className = "upgrade-body";
+
+      const meta = document.createElement("span");
+      meta.className = "upgrade-meta";
+
+      const nameSpan = document.createElement("span");
+      nameSpan.className = "upgrade-name";
+      nameSpan.textContent = u.name;
+
+      const badgeSpan = document.createElement("span");
+      badgeSpan.className = "upgrade-badge";
+      const rarityLabel = u.rarity === "rare" ? "HIẾM" : "Cấp";
+      badgeSpan.textContent = u.maxStacks < 99 ? `${rarityLabel} ${nextLv}/${u.maxStacks}` : `${rarityLabel} ${nextLv}`;
+
+      meta.append(nameSpan, badgeSpan);
+
+      const descSpan = document.createElement("span");
+      descSpan.className = "upgrade-desc";
+      descSpan.textContent = u.desc;
+
+      body.append(meta, descSpan);
+      card.append(keyBadge, iconSpan, body);
+
+      card.addEventListener("click", () => {
+        card.blur();
+        if (onPick) onPick(u);
+      });
+
+      this.upgradeCards.appendChild(card);
+    });
+  }
+
   showScreen(state, summary = {}) {
     if (this.resetPromptScreen) this.resetPromptScreen.classList.remove("active");
     this.startScreen.classList.remove("active");
     this.pauseScreen.classList.remove("active");
     if (this.settingsScreen) this.settingsScreen.classList.remove("active");
+    if (this.upgradeScreen) this.upgradeScreen.classList.remove("active");
     this.gameOverScreen.classList.remove("active");
     this.achScreen.classList.remove("active");
 
@@ -526,7 +587,10 @@ class GameUI {
       this.pauseMenuBtn.style.display = inGame ? "inline-flex" : "none";
     }
 
-    if (state === "resetPrompt") {
+    if (state === "upgrade") {
+      this.renderUpgradeChoices(summary.choices || [], summary.owned || {}, summary.bossNumber || 1, summary.onPick);
+      if (this.upgradeScreen) this.upgradeScreen.classList.add("active");
+    } else if (state === "resetPrompt") {
       if (this.resetPromptSummary) {
         const topScore = this.getTopScore();
         const achCount = this.achievements.count();
