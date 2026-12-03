@@ -32,7 +32,7 @@ const spaceBg = new SpaceBackground(GAME_CONFIG.CANVAS_WIDTH, GAME_CONFIG.CANVAS
 let boss = null;
 let bossCount = 0;
 let bossesDefeated = 0;
-let nextBossWave = GAME_CONFIG.BOSS.EVERY_WAVES;
+let nextBossScore = GAME_CONFIG.BOSS.FIRST_BOSS_SCORE;
 let bossWarningUntil = 0;
 let pendingUpgradeAt = 0;
 let currentUpgradeChoices = [];
@@ -235,7 +235,7 @@ function startNewGame() {
   boss = null;
   bossCount = 0;
   bossesDefeated = 0;
-  nextBossWave = GAME_CONFIG.BOSS.EVERY_WAVES;
+  nextBossScore = GAME_CONFIG.BOSS.FIRST_BOSS_SCORE;
   bossWarningUntil = 0;
   pendingUpgradeAt = 0;
   currentUpgradeChoices = [];
@@ -355,7 +355,7 @@ function applyUpgradeChoice(upgrade) {
 function openUpgradeModal() {
   pendingUpgradeAt = 0;
   clearAllInputs();
-  currentUpgradeChoices = rollUpgradeChoices(player.upgrades, bossesDefeated, 3);
+  currentUpgradeChoices = rollUpgradeChoices(player.upgrades, 3);
   gameState = "upgrade";
   sound.pauseMusic();
   ui.showScreen("upgrade", {
@@ -382,11 +382,11 @@ function updateGame(currentTime, dtFactor) {
     return;
   }
 
-  // Tăng wave mỗi 100 điểm
-  wave = Math.floor(score / 100) + 1;
+  // Tăng wave theo mốc điểm hiệp phụ
+  wave = Math.floor(score / GAME_CONFIG.ENDLESS.POINTS_PER_WAVE) + 1;
 
-  // Triệu hồi Boss mỗi 5 wave (sau khi đã chọn xong thẻ nâng cấp trước đó)
-  if (wave >= nextBossWave && !boss && pendingUpgradeAt === 0) {
+  // Triệu hồi Boss theo mốc điểm hiệp phụ (sau khi đã chọn xong thẻ nâng cấp trước đó)
+  if (score >= nextBossScore && !boss && pendingUpgradeAt === 0) {
     bossCount += 1;
     boss = new Boss(wave, bossCount);
     bossWarningUntil = currentTime + 2200;
@@ -479,7 +479,10 @@ function updateGame(currentTime, dtFactor) {
           score += boss.scoreValue;
           updateHighScoreIfNeeded();
           bossesDefeated += 1;
-          nextBossWave += GAME_CONFIG.BOSS.EVERY_WAVES;
+          nextBossScore =
+            score +
+            GAME_CONFIG.BOSS.POINTS_BETWEEN_BOSSES +
+            bossesDefeated * GAME_CONFIG.BOSS.EXTRA_POINTS_PER_TIER;
           pendingUpgradeAt = currentTime + 1200;
 
           spawnExplosion(bx, by, "#f97316", 36);

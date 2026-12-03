@@ -784,14 +784,7 @@ canvas {
   box-shadow: 0 0 16px rgba(56, 189, 248, 0.35);
 }
 
-.upgrade-card.rare {
-  border-color: #facc15;
-  background: rgba(46, 30, 12, 0.72);
-}
 
-.upgrade-card.rare:hover {
-  box-shadow: 0 0 18px rgba(250, 204, 21, 0.4);
-}
 
 .upgrade-key {
   width: 24px;
@@ -808,11 +801,7 @@ canvas {
   flex-shrink: 0;
 }
 
-.upgrade-card.rare .upgrade-key {
-  background: rgba(250, 204, 21, 0.2);
-  border-color: rgba(250, 204, 21, 0.55);
-  color: #fde047;
-}
+
 
 .upgrade-icon {
   font-size: 24px;
@@ -851,10 +840,7 @@ canvas {
   white-space: nowrap;
 }
 
-.upgrade-card.rare .upgrade-badge {
-  background: rgba(250, 204, 21, 0.2);
-  color: #fde047;
-}
+
 
 .upgrade-desc {
   font-size: 12px;

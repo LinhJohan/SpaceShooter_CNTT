@@ -31,6 +31,7 @@ const GAME_CONFIG = {
   ENDLESS: {
     LABEL: "Vô tận",
     PLAYER_BASE_HP: 3,
+    POINTS_PER_WAVE: 180,
     SPAWN_DECAY_PER_WAVE_MS: 65,
     SPAWN_DECAY_PER_TIER_MS: 55,
     MIN_SPAWN_MS: 310,
@@ -39,9 +40,11 @@ const GAME_CONFIG = {
     MAX_SPEED_BONUS: 3.4
   },
 
-  // Thông số Boss xuất hiện định kỳ
+  // Thông số Boss xuất hiện định kỳ theo mốc điểm hiệp phụ
   BOSS: {
-    EVERY_WAVES: 5,             // Mỗi 5 đợt gặp Boss 1 lần
+    FIRST_BOSS_SCORE: 600,      // Điểm cần đạt để gặp Boss đầu tiên
+    POINTS_BETWEEN_BOSSES: 650, // Điểm hiệp phụ tối thiểu giữa các Boss
+    EXTRA_POINTS_PER_TIER: 150, // Mỗi vòng Boss tăng thêm điểm hiệp phụ
     WIDTH: 112,
     HEIGHT: 76,
     BASE_HP: 36,

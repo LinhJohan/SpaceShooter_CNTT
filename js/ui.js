@@ -530,7 +530,7 @@ class GameUI {
       const nextLv = currentLv + 1;
       const card = document.createElement("button");
       card.type = "button";
-      card.className = "upgrade-card" + (u.rarity === "rare" ? " rare" : "");
+      card.className = "upgrade-card";
 
       const keyBadge = document.createElement("span");
       keyBadge.className = "upgrade-key";
@@ -552,8 +552,7 @@ class GameUI {
 
       const badgeSpan = document.createElement("span");
       badgeSpan.className = "upgrade-badge";
-      const rarityLabel = u.rarity === "rare" ? "HIẾM" : "Cấp";
-      badgeSpan.textContent = u.maxStacks < 99 ? `${rarityLabel} ${nextLv}/${u.maxStacks}` : `${rarityLabel} ${nextLv}`;
+      badgeSpan.textContent = u.maxStacks < 99 ? `Cấp ${nextLv}/${u.maxStacks}` : `Cấp ${nextLv}`;
 
       meta.append(nameSpan, badgeSpan);
 
