@@ -18,7 +18,6 @@ const sound = new SoundManager();
 const player = new Player();
 
 let gameState = "start"; // "start" | "playing" | "paused" | "gameover"
-let currentDifficulty = GAME_CONFIG.DIFFICULTIES.normal;
 let score = 0;
 let highScore = ui.getTopScore();
 let wave = 1;
@@ -32,6 +31,7 @@ const spaceBg = new SpaceBackground(GAME_CONFIG.CANVAS_WIDTH, GAME_CONFIG.CANVAS
 
 let boss = null;
 let bossCount = 0;
+let bossesDefeated = 0;
 let nextBossWave = GAME_CONFIG.BOSS.EVERY_WAVES;
 let bossWarningUntil = 0;
 let scoreSavedForCurrentRun = false;
@@ -201,7 +201,8 @@ function handleSaveLeaderboardScore() {
   if (scoreSavedForCurrentRun) return;
   scoreSavedForCurrentRun = true;
 
-  ui.addLeaderboardEntry(playerNameInput.value, score, wave, currentDifficulty.label);
+  const shipName = player.ship ? player.ship.name : "Phantom";
+  ui.addLeaderboardEntry(playerNameInput.value, score, wave, shipName);
   highScore = ui.getTopScore();
   ui.updateHUD(score, highScore, wave, 0, player.maxHp);
   ui.renderLeaderboard(ui.gameOverLeaderboardList);
@@ -218,8 +219,7 @@ function startNewGame() {
   clearAllInputs();
 
   sound.ensureContext();
-  currentDifficulty = ui.getSelectedDifficulty();
-  player.applyDifficulty(currentDifficulty);
+  player.setBaseHp(GAME_CONFIG.ENDLESS.PLAYER_BASE_HP);
   player.applyShip(ui.getSelectedShip());
   player.reset();
 
@@ -232,6 +232,7 @@ function startNewGame() {
 
   boss = null;
   bossCount = 0;
+  bossesDefeated = 0;
   nextBossWave = GAME_CONFIG.BOSS.EVERY_WAVES;
   bossWarningUntil = 0;
   scoreSavedForCurrentRun = false;
@@ -243,7 +244,7 @@ function startNewGame() {
   lastFrameTime = lastEnemySpawnTime;
   gameState = "playing";
 
-  ui.achievements.notify("run_start", { difficulty: currentDifficulty.id });
+  ui.achievements.notify("run_start");
   ui.updateHUD(score, highScore, wave, player.hp, player.maxHp);
   ui.showScreen("playing");
   const track = sound.startMusic(false);
@@ -286,6 +287,23 @@ function returnToMainMenu() {
   ui.showScreen("start");
 }
 
+function pickEndlessEnemyType(waveNum, tier) {
+  if (tier === 0) {
+    const zigzagChance = Math.min(0.42, 0.12 + (waveNum - 1) * 0.06);
+    return Math.random() < zigzagChance ? "zigzag" : "basic";
+  }
+
+  const diverChance = Math.min(0.28, 0.16 + tier * 0.04);
+  const sniperChance = Math.min(0.25, 0.12 + tier * 0.04);
+  const zigzagChance = Math.min(0.28, 0.22 + tier * 0.02);
+
+  const roll = Math.random();
+  if (roll < diverChance) return "diver";
+  if (roll < diverChance + sniperChance) return "sniper";
+  if (roll < diverChance + sniperChance + zigzagChance) return "zigzag";
+  return "basic";
+}
+
 function triggerGameOver() {
   gameState = "gameover";
   clearAllInputs();
@@ -297,7 +315,8 @@ function triggerGameOver() {
   ui.showScreen("gameover", {
     score,
     wave,
-    difficultyLabel: currentDifficulty.label,
+    bosses: bossesDefeated,
+    shipName: player.ship ? player.ship.name : "Phantom",
     canSaveLeaderboard: ui.qualifiesForLeaderboard(score)
   });
 }
@@ -314,7 +333,7 @@ function updateGame(currentTime, dtFactor) {
   // Triệu hồi Boss mỗi 5 wave
   if (wave >= nextBossWave && !boss) {
     bossCount += 1;
-    boss = new Boss(wave, bossCount, currentDifficulty);
+    boss = new Boss(wave, bossCount);
     bossWarningUntil = currentTime + 2200;
     ui.shake(4, 500);
     sound.playBossWarning();
@@ -323,28 +342,29 @@ function updateGame(currentTime, dtFactor) {
 
   // Chỉ sinh quái thường khi chưa có Boss
   if (!boss) {
-    const baseInterval = Math.max(
-      GAME_CONFIG.ENEMY.MIN_SPAWN_MS,
-      GAME_CONFIG.ENEMY.BASE_SPAWN_MS - (wave - 1) * 85
+    const endlessCfg = GAME_CONFIG.ENDLESS;
+    const spawnInterval = Math.max(
+      endlessCfg.MIN_SPAWN_MS,
+      GAME_CONFIG.ENEMY.BASE_SPAWN_MS -
+        (wave - 1) * endlessCfg.SPAWN_DECAY_PER_WAVE_MS -
+        bossesDefeated * endlessCfg.SPAWN_DECAY_PER_TIER_MS
     );
-    const spawnInterval = baseInterval * currentDifficulty.spawnRateMul;
 
     if (currentTime - lastEnemySpawnTime >= spawnInterval) {
-      const zigzagChance = Math.min(0.45, 0.12 + (wave - 1) * 0.05);
-      const type = Math.random() < zigzagChance ? "zigzag" : "basic";
-      enemies.push(new Enemy(type, wave, currentDifficulty));
+      const type = pickEndlessEnemyType(wave, bossesDefeated);
+      enemies.push(new Enemy(type, wave, bossesDefeated));
       lastEnemySpawnTime = currentTime;
     }
   }
 
   for (const enemy of enemies) {
-    enemy.update(dtFactor);
+    enemy.update(dtFactor, currentTime, player, enemyBullets);
   }
   if (boss) {
     boss.update(currentTime, dtFactor, player, enemyBullets);
   }
   for (const eb of enemyBullets) {
-    eb.update(dtFactor);
+    eb.update(dtFactor, currentTime, player);
   }
   for (const p of powerUps) {
     p.update(dtFactor);
@@ -366,7 +386,14 @@ function updateGame(currentTime, dtFactor) {
           ui.achievements.notify("kill");
           score += enemy.scoreValue;
           updateHighScoreIfNeeded();
-          const color = enemy.type === "zigzag" ? "#c084fc" : "#f97316";
+          const color =
+            enemy.type === "sniper"
+              ? "#2dd4bf"
+              : enemy.type === "diver"
+              ? "#f59e0b"
+              : enemy.type === "zigzag"
+              ? "#c084fc"
+              : "#f97316";
           spawnExplosion(ex, ey, color, 14);
           sound.playExplosion(false);
           addFloatingText(ex, ey - 8, `+${enemy.scoreValue}`, "#fde047");
@@ -390,12 +417,19 @@ function updateGame(currentTime, dtFactor) {
           ui.shake(9, 500);
           score += boss.scoreValue;
           updateHighScoreIfNeeded();
+          bossesDefeated += 1;
           nextBossWave += GAME_CONFIG.BOSS.EVERY_WAVES;
 
           spawnExplosion(bx, by, "#f97316", 36);
           spawnExplosion(bx, by, "#fde047", 24);
           sound.playExplosion(true);
           addFloatingText(bx, by, `BOSS +${boss.scoreValue}`, "#facc15");
+          addFloatingText(
+            bx,
+            by + 20,
+            bossesDefeated === 1 ? "QUÁI TIẾN HÓA!" : `CẤP ĐỘ VÔ TẬN #${bossesDefeated + 1}`,
+            "#f472b6"
+          );
 
           // Thưởng 2 vật phẩm khi hạ Boss
           powerUps.push(new PowerUp(bx - 24, by, "heal"));
@@ -532,7 +566,7 @@ function drawGame(currentTime, dtFactor) {
       item.draw(ctx);
     }
     for (const enemy of enemies) {
-      enemy.draw(ctx);
+      enemy.draw(ctx, currentTime);
     }
     if (boss) {
       boss.draw(ctx, currentTime);

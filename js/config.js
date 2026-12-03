@@ -27,38 +27,16 @@ const GAME_CONFIG = {
     SCORE_PER_KILL: 10
   },
 
-  // Cấu hình 3 mức độ khó
-  DIFFICULTIES: {
-    easy: {
-      id: "easy",
-      label: "Dễ",
-      playerMaxHp: 5,
-      enemySpeedMul: 0.8,
-      spawnRateMul: 1.25,       // Hệ số giãn cách sinh quái (> 1 nghĩa là ra thưa hơn)
-      enemyHpMul: 1.0,
-      bossHpMul: 0.75,
-      scoreMul: 0.8
-    },
-    normal: {
-      id: "normal",
-      label: "Thường",
-      playerMaxHp: 3,
-      enemySpeedMul: 1.0,
-      spawnRateMul: 1.0,
-      enemyHpMul: 1.0,
-      bossHpMul: 1.0,
-      scoreMul: 1.0
-    },
-    hard: {
-      id: "hard",
-      label: "Khó",
-      playerMaxHp: 2,
-      enemySpeedMul: 1.25,
-      spawnRateMul: 0.8,        // Hệ số giãn cách nhỏ hơn => quái ra dày hơn
-      enemyHpMul: 1.5,
-      bossHpMul: 1.35,
-      scoreMul: 1.5
-    }
+  // Chế độ chơi Vô tận (đua điểm và độ khó tăng dần theo số Boss đã hạ)
+  ENDLESS: {
+    LABEL: "Vô tận",
+    PLAYER_BASE_HP: 3,
+    SPAWN_DECAY_PER_WAVE_MS: 65,
+    SPAWN_DECAY_PER_TIER_MS: 55,
+    MIN_SPAWN_MS: 310,
+    SPEED_PER_WAVE: 0.14,
+    SPEED_PER_TIER: 0.45,
+    MAX_SPEED_BONUS: 3.4
   },
 
   // Thông số Boss xuất hiện định kỳ
@@ -67,11 +45,13 @@ const GAME_CONFIG = {
     WIDTH: 112,
     HEIGHT: 76,
     BASE_HP: 36,
-    HP_PER_APPEARANCE: 22,
+    HP_PER_APPEARANCE: 26,
     SPEED_X: 2.2,
     SHOOT_INTERVAL_MS: 1150,
+    MIN_SHOOT_INTERVAL_MS: 520,
     BULLET_SPEED: 4.4,
-    SCORE_REWARD: 150
+    SCORE_REWARD: 150,
+    SCORE_BONUS_PER_BOSS: 50
   },
 
   // Thông số vật phẩm rơi (Power-up)

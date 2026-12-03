@@ -56,8 +56,12 @@ class Player {
     this.reset();
   }
 
+  setBaseHp(hp) {
+    this.maxHp = hp;
+  }
+
   applyDifficulty(diffConfig) {
-    this.maxHp = diffConfig.playerMaxHp;
+    this.setBaseHp(diffConfig.playerMaxHp);
   }
 
   // Áp dụng chỉ số mẫu phi thuyền (gọi SAU applyDifficulty)

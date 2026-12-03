@@ -11,7 +11,7 @@ const ACHIEVEMENTS = [
   { id: "untouchable", icon: "🛡️", title: "Bất khả xâm phạm", desc: "Đạt Đợt 4 mà không mất máu", test: (st, run) => run.wave >= 4 && !run.hit },
   { id: "shield_master", icon: "🔰", title: "Bậc thầy khiên", desc: "Chắn 5 đòn bằng khiên", test: (st) => st.blocks >= 5 },
   { id: "collector", icon: "🎁", title: "Nhà sưu tầm", desc: "Nhặt 15 vật phẩm", test: (st) => st.powerups >= 15 },
-  { id: "hard_300", icon: "🔥", title: "Bất khuất", desc: "Đạt 300 điểm ở độ khó Khó", test: (st, run) => run.difficulty === "hard" && run.score >= 300 }
+  { id: "hard_300", icon: "🔥", title: "Bất khuất", desc: "Hạ 2 Boss trong một ván", test: (st, run) => (run.bosses || 0) >= 2 }
 ];
 
 class AchievementManager {
@@ -19,7 +19,7 @@ class AchievementManager {
     this.onUnlock = onUnlock;
     this.unlocked = this.load(ACH_STORAGE_KEY, {});
     this.stats = Object.assign({ kills: 0, bosses: 0, powerups: 0, blocks: 0, games: 0 }, this.load(ACH_STATS_KEY, {}));
-    this.run = { score: 0, wave: 1, hit: false, difficulty: "normal" };
+    this.run = { score: 0, wave: 1, hit: false, bosses: 0 };
   }
 
   load(key, fallback) {
@@ -42,13 +42,15 @@ class AchievementManager {
   }
 
   // Nhận sự kiện từ main.js: run_start | kill | boss_kill | powerup | shield_block | hit
-  notify(eventName, data = {}) {
+  notify(eventName) {
     if (eventName === "run_start") {
-      this.run = { score: 0, wave: 1, hit: false, difficulty: data.difficulty || "normal" };
+      this.run = { score: 0, wave: 1, hit: false, bosses: 0 };
       this.stats.games += 1;
     } else if (eventName === "kill") this.stats.kills += 1;
-    else if (eventName === "boss_kill") this.stats.bosses += 1;
-    else if (eventName === "powerup") this.stats.powerups += 1;
+    else if (eventName === "boss_kill") {
+      this.stats.bosses += 1;
+      this.run.bosses = (this.run.bosses || 0) + 1;
+    } else if (eventName === "powerup") this.stats.powerups += 1;
     else if (eventName === "shield_block") this.stats.blocks += 1;
     else if (eventName === "hit") this.run.hit = true;
     this.evaluate(true);
@@ -99,12 +101,10 @@ class GameUI {
     this.settingsScreen = document.getElementById("settingsScreen");
     this.gameOverScreen = document.getElementById("gameOverScreen");
 
-    this.difficultyButtons = Array.from(document.querySelectorAll("#difficultyGroup .btn-diff"));
-    this.selectedDifficultyId = "normal";
-
     this.finalScoreText = document.getElementById("finalScoreText");
     this.finalWaveText = document.getElementById("finalWaveText");
-    this.finalDifficultyText = document.getElementById("finalDifficultyText");
+    this.finalBossText = document.getElementById("finalBossText");
+    this.finalShipText = document.getElementById("finalShipText");
 
     this.nameEntryBox = document.getElementById("nameEntryBox");
     this.playerNameInput = document.getElementById("playerNameInput");
@@ -130,7 +130,6 @@ class GameUI {
     this.shakeEnabled = this.loadShakeSetting();
     this.achievements = new AchievementManager((a) => this.queueToast(a));
 
-    this.bindDifficultyButtons();
     this.buildShipSelector();
     this.bindExtraButtons();
   }
@@ -340,24 +339,6 @@ class GameUI {
     }, 2600);
   }
 
-  bindDifficultyButtons() {
-    for (const btn of this.difficultyButtons) {
-      btn.addEventListener("click", () => {
-        const diffId = btn.dataset.difficulty;
-        if (!GAME_CONFIG.DIFFICULTIES[diffId]) return;
-        this.selectedDifficultyId = diffId;
-        for (const item of this.difficultyButtons) {
-          item.classList.toggle("active", item.dataset.difficulty === diffId);
-        }
-        btn.blur();
-      });
-    }
-  }
-
-  getSelectedDifficulty() {
-    return GAME_CONFIG.DIFFICULTIES[this.selectedDifficultyId] || GAME_CONFIG.DIFFICULTIES.normal;
-  }
-
   loadHighScore() {
     try {
       const saved = localStorage.getItem(GAME_CONFIG.HIGH_SCORE_KEY);
@@ -419,7 +400,7 @@ class GameUI {
     }
   }
 
-  addLeaderboardEntry(name, score, wave, difficultyLabel) {
+  addLeaderboardEntry(name, score, wave, shipName) {
     const cleanName = (name || "").trim().slice(0, 16) || "Phi công";
     try {
       localStorage.setItem(GAME_CONFIG.LAST_PLAYER_NAME_KEY, cleanName);
@@ -432,7 +413,7 @@ class GameUI {
       name: cleanName,
       score,
       wave,
-      difficulty: difficultyLabel || "Thường"
+      ship: shipName || "Phantom"
     });
     board.sort((a, b) => b.score - a.score);
     const trimmed = board.slice(0, GAME_CONFIG.LEADERBOARD_LIMIT);
@@ -474,7 +455,8 @@ class GameUI {
       scoreStrong.className = "lb-score";
       scoreStrong.textContent = `${entry.score}đ`;
 
-      const detailText = document.createTextNode(` • Đợt ${entry.wave} (${entry.difficulty})`);
+      const modeTag = entry.ship || entry.difficulty || "Vô tận";
+      const detailText = document.createTextNode(` • Đợt ${entry.wave} (${modeTag})`);
       rightSpan.appendChild(scoreStrong);
       rightSpan.appendChild(detailText);
 
@@ -561,11 +543,13 @@ class GameUI {
     } else if (state === "gameover") {
       const finalScore = summary.score || 0;
       const finalWave = summary.wave || 1;
-      const diffLabel = summary.difficultyLabel || "Thường";
+      const finalBosses = summary.bosses || 0;
+      const shipName = summary.shipName || "Phantom";
 
       this.finalScoreText.textContent = finalScore;
       this.finalWaveText.textContent = finalWave;
-      this.finalDifficultyText.textContent = diffLabel;
+      if (this.finalBossText) this.finalBossText.textContent = finalBosses;
+      if (this.finalShipText) this.finalShipText.textContent = shipName;
 
       const canSave = Boolean(summary.canSaveLeaderboard);
       this.nameEntryBox.classList.toggle("visible", canSave);
