@@ -13,8 +13,8 @@ const SHIP_MODELS = {
     body: "#a3e635", wing: "#4d7c0f"
   },
   titan: {
-    id: "titan", name: "Titan", desc: "Trâu bò +1 máu, chậm",
-    speedMul: 0.8, hpBonus: 1, cooldownMul: 1.15,
+    id: "titan", name: "Titan", desc: "Trâu bò +2 máu, chậm",
+    speedMul: 0.8, hpBonus: 2, cooldownMul: 1.15,
     body: "#fb923c", wing: "#c2410c"
   }
 };
