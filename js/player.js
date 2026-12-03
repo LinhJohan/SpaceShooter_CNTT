@@ -98,6 +98,29 @@ class Player {
     this.powerupDurationBonusMs = 0;
     this.speedBonusMul = 1;
     this.hitboxShrink = 0;
+
+    // Hiệu ứng nghiêng tàu & lóe nòng
+    this.tiltRad = 0;
+    this.muzzleFlashUntil = 0;
+    this.dragVelX = 0;
+  }
+
+  getStatsSummary() {
+    const effectiveCooldown = Math.max(60, this.shootCooldown * this.fireRateMul);
+    const shotsPerSec = (1000 / effectiveCooldown).toFixed(1);
+    const activeSpeed = (this.speed * this.speedBonusMul).toFixed(1);
+    const shieldText =
+      this.autoShieldCooldownMs > 0 ? `Mỗi ${Math.round(this.autoShieldCooldownMs / 1000)}s` : "Chưa có";
+    return [
+      { label: "Phi thuyền", value: this.ship ? this.ship.name : "Phantom" },
+      { label: "Máu", value: `${this.hp}/${this.maxHp}` },
+      { label: "Sát thương đạn", value: `${this.bulletDamage}` },
+      { label: "Tốc độ bắn", value: `${shotsPerSec} phát/s` },
+      { label: "Xuyên giáp", value: `+${this.pierceBonus}` },
+      { label: "Vệ tinh", value: `${this.droneCount}` },
+      { label: "Tốc độ bay", value: `${activeSpeed}` },
+      { label: "Khiên tái tạo", value: shieldText }
+    ];
   }
 
   applyPermanentUpgrade(upgradeId, currentTime) {
@@ -146,6 +169,13 @@ class Player {
     this.x = canvasX - this.width / 2;
     this.y = canvasY - this.height / 2;
     this.clampPosition();
+  }
+
+  moveBy(dx, dy) {
+    this.x += dx;
+    this.y += dy;
+    this.clampPosition();
+    this.dragVelX = Math.max(-1, Math.min(1, dx / 7));
   }
 
   upgradeWeapon(currentTime) {
@@ -234,12 +264,20 @@ class Player {
     this.y += moveY * activeSpeed * dtFactor;
     this.clampPosition();
 
+    const steerInput = moveX !== 0 ? moveX : this.dragVelX;
+    const targetTilt = steerInput * 0.2;
+    const tiltLerp = Math.min(1, 0.22 * dtFactor);
+    this.tiltRad += (targetTilt - this.tiltRad) * tiltLerp;
+    this.dragVelX *= Math.pow(0.75, dtFactor);
+    if (Math.abs(this.dragVelX) < 0.01) this.dragVelX = 0;
+
     const effectiveCooldown = Math.max(60, this.shootCooldown * this.fireRateMul);
     let didShoot = false;
     if (this.autoFire || inputState.shoot) {
       if (currentTime - this.lastShotTime >= effectiveCooldown) {
         this.spawnBullets();
         this.lastShotTime = currentTime;
+        this.muzzleFlashUntil = currentTime + 65;
         didShoot = true;
       }
     }
@@ -305,10 +343,25 @@ class Player {
     const cy = this.y + this.height / 2;
 
     ctx.save();
+    ctx.translate(cx, cy);
+    ctx.rotate(this.tiltRad);
+    ctx.translate(-cx, -cy);
 
     const wingColor = this.weaponLevel === 3 ? "#db2777" : this.weaponLevel === 2 ? "#ca8a04" : this.ship.wing;
     const bodyColor = this.weaponLevel === 3 ? "#f472b6" : this.weaponLevel === 2 ? "#facc15" : this.ship.body;
     drawShipShape(ctx, this.ship, this.x, this.y, this.width, this.height, { wing: wingColor, body: bodyColor });
+
+    // Lóe sáng đầu nòng khi bắn
+    if (currentTime < this.muzzleFlashUntil) {
+      ctx.save();
+      ctx.fillStyle = "#fef08a";
+      ctx.shadowColor = "#38bdf8";
+      ctx.shadowBlur = 14;
+      ctx.beginPath();
+      ctx.ellipse(cx, this.y - 3, 6, 3.5, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
 
     // Vẽ Vệ Tinh Hộ Vệ bên cánh
     if (this.droneCount > 0) {

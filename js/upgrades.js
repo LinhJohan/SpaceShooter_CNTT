@@ -1,4 +1,4 @@
-// Hệ thống 8 thẻ Nâng Cấp Vĩnh Viễn trong ván (Roguelite Pick 1 of 3 sau mỗi Boss)
+// Hệ thống 11 thẻ Nâng Cấp Vĩnh Viễn trong ván (Roguelite Pick 1 of 3 sau mỗi Boss)
 const UPGRADE_POOL = [
   {
     id: "rapid_core",
@@ -16,7 +16,7 @@ const UPGRADE_POOL = [
   },
   {
     id: "piercing",
-    icon: "⚡",
+    icon: "🔱",
     name: "Đạn Xuyên Giáp",
     maxStacks: 2,
     desc: "Đạn bắn xuyên thêm +1 kẻ địch phía sau"
@@ -55,8 +55,33 @@ const UPGRADE_POOL = [
     name: "Động Cơ Né Đạn",
     maxStacks: 2,
     desc: "Tăng +15% tốc độ bay & thu nhỏ vùng trúng đạn"
+  },
+  {
+    id: "chain_lightning",
+    icon: "⚡",
+    name: "Sốc Điện",
+    maxStacks: 3,
+    desc: "Định kỳ phóng tia sét răng cưa giật lan 2–4 mục tiêu gần nhất"
+  },
+  {
+    id: "fire_bomb",
+    icon: "💣",
+    name: "Bom Lửa",
+    maxStacks: 3,
+    desc: "Định kỳ phóng cầu plasma nổ lan sát thương diện rộng phía trước"
+  },
+  {
+    id: "sniper_beam",
+    icon: "🔭",
+    name: "Bắn Tỉa",
+    maxStacks: 3,
+    desc: "Định kỳ khóa mục tiêu máu cao nhất và bắn tia laser xuyên tức thì"
   }
 ];
+
+function getUpgradeById(id) {
+  return UPGRADE_POOL.find((u) => u.id === id) || null;
+}
 
 function rollUpgradeChoices(ownedMap = {}, count = 3) {
   const available = UPGRADE_POOL.filter((u) => (ownedMap[u.id] || 0) < u.maxStacks);

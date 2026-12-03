@@ -57,6 +57,19 @@ const GAME_CONFIG = {
     SCORE_BONUS_PER_BOSS: 50
   },
 
+  // Đội hình quái định kỳ kiểu bắn ruồi (Format Wave)
+  FORMAT_WAVE: {
+    FIRST_DELAY_MS: 18000,
+    INTERVAL_MS: 34000
+  },
+
+  // Kỹ năng chủ động từ thẻ Roguelite
+  SKILLS: {
+    LIGHTNING: { BASE_COOLDOWN_MS: 2800, COOLDOWN_STEP_MS: 450, RANGE: 360, CHAIN_RANGE: 210 },
+    FIRE_BOMB: { BASE_COOLDOWN_MS: 3200, COOLDOWN_STEP_MS: 450, SPEED: 7.2, BASE_RADIUS: 72, RADIUS_STEP: 18 },
+    SNIPER: { BASE_COOLDOWN_MS: 2600, COOLDOWN_STEP_MS: 400 }
+  },
+
   // Thông số vật phẩm rơi (Power-up)
   POWERUP: {
     SIZE: 28,
@@ -73,6 +86,9 @@ const GAME_CONFIG = {
   LAST_PLAYER_NAME_KEY: "space_shooter_cntt_last_name",
   SOUND_MUTED_KEY: "space_shooter_cntt_muted",
   SOUND_VOLUME_KEY: "space_shooter_cntt_volume",
+  MUSIC_VOLUME_KEY: "space_shooter_cntt_music_volume",
+  SFX_VOLUME_KEY: "space_shooter_cntt_sfx_volume",
+  DEV_MODE_KEY: "space_shooter_cntt_dev_mode",
   MUSIC: {
     VOLUME: 0.45,
     CROSSFADE_MS: 600,

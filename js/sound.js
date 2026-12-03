@@ -3,7 +3,11 @@ class SoundManager {
   constructor() {
     this.ctx = null;
     this.muted = this.loadMutedState();
-    this.masterVolume = this.loadVolumeState();
+    this.masterVolume = this.loadVolumeKey(GAME_CONFIG.SOUND_VOLUME_KEY);
+    this.musicVolumeMul = this.loadVolumeKey(GAME_CONFIG.MUSIC_VOLUME_KEY);
+    this.sfxVolume = this.loadVolumeKey(GAME_CONFIG.SFX_VOLUME_KEY);
+    this._lastPickupAt = 0;
+    this._pickupCombo = 0;
 
     // Dynamic Music: bản thường (khi có Boss) và bản underscore (khi không có Boss)
     const musicCfg = (typeof GAME_CONFIG !== "undefined" && GAME_CONFIG.MUSIC) || {
@@ -99,7 +103,7 @@ class SoundManager {
 
   _applyMusicVolumes() {
     if (!this.normalAudio || !this.underscoreAudio) return;
-    const effectiveMusicVol = this.musicVolume * this.masterVolume;
+    const effectiveMusicVol = this.musicVolume * this.masterVolume * this.musicVolumeMul;
     const normalVol = Math.max(0, Math.min(1, effectiveMusicVol * this.musicBlend));
     const underVol = Math.max(0, Math.min(1, effectiveMusicVol * (1 - this.musicBlend)));
     this.normalAudio.volume = normalVol;
@@ -108,9 +112,9 @@ class SoundManager {
     this.underscoreAudio.muted = this.muted;
   }
 
-  loadVolumeState() {
+  loadVolumeKey(key) {
     try {
-      const raw = localStorage.getItem(GAME_CONFIG.SOUND_VOLUME_KEY);
+      const raw = localStorage.getItem(key);
       if (raw === null) return 1;
       const val = parseFloat(raw);
       return Number.isFinite(val) ? Math.max(0, Math.min(1, val)) : 1;
@@ -119,9 +123,9 @@ class SoundManager {
     }
   }
 
-  saveVolumeState() {
+  saveVolumeKey(key, val) {
     try {
-      localStorage.setItem(GAME_CONFIG.SOUND_VOLUME_KEY, String(this.masterVolume));
+      localStorage.setItem(key, String(val));
     } catch {
       // Bỏ qua nếu trình duyệt chặn localStorage
     }
@@ -129,9 +133,22 @@ class SoundManager {
 
   setMasterVolume(vol01) {
     this.masterVolume = Math.max(0, Math.min(1, vol01));
-    this.saveVolumeState();
+    this.saveVolumeKey(GAME_CONFIG.SOUND_VOLUME_KEY, this.masterVolume);
     this._applyMusicVolumes();
     return this.masterVolume;
+  }
+
+  setMusicVolume(vol01) {
+    this.musicVolumeMul = Math.max(0, Math.min(1, vol01));
+    this.saveVolumeKey(GAME_CONFIG.MUSIC_VOLUME_KEY, this.musicVolumeMul);
+    this._applyMusicVolumes();
+    return this.musicVolumeMul;
+  }
+
+  setSfxVolume(vol01) {
+    this.sfxVolume = Math.max(0, Math.min(1, vol01));
+    this.saveVolumeKey(GAME_CONFIG.SFX_VOLUME_KEY, this.sfxVolume);
+    return this.sfxVolume;
   }
 
   _syncTracks(forceTargetToActive = true) {
@@ -341,8 +358,9 @@ class SoundManager {
       osc.frequency.setValueAtTime(Math.max(20, startFreq), now);
       osc.frequency.exponentialRampToValueAtTime(Math.max(20, endFreq), now + durationSec);
 
+      const effGain = Math.max(0.0001, volume * this.masterVolume * this.sfxVolume);
       gain.gain.setValueAtTime(0.0001, now);
-      gain.gain.linearRampToValueAtTime(Math.max(0.0001, volume * this.masterVolume), now + 0.01);
+      gain.gain.linearRampToValueAtTime(effGain, now + 0.01);
       gain.gain.exponentialRampToValueAtTime(0.0001, now + durationSec);
 
       osc.connect(gain);
@@ -374,7 +392,7 @@ class SoundManager {
     if (!ctx) return;
 
     const duration = isBig ? 0.48 : 0.18;
-    const volume = (isBig ? 0.16 : 0.1) * this.masterVolume;
+    const volume = (isBig ? 0.16 : 0.1) * this.masterVolume * this.sfxVolume;
     if (volume <= 0.001) return;
 
     try {
@@ -404,25 +422,49 @@ class SoundManager {
       gain.connect(ctx.destination);
       noise.start();
 
-      // Kèm thêm tiếng trầm nhẹ tạo lực
-      this.playTone("sawtooth", isBig ? 140 : 180, 40, duration, volume * 0.65);
+      // Kèm thêm tiếng trầm nhẹ tạo lực (playTone tự nhân masterVolume * sfxVolume)
+      this.playTone("sawtooth", isBig ? 140 : 180, 40, duration, isBig ? 0.1 : 0.065);
     } catch {
       // Bỏ qua nếu context chưa sẵn sàng
     }
   }
 
   playPowerUp(type) {
-    if (type === "weapon") {
-      this.playTone("sine", 523, 659, 0.08, 0.09, 0);
-      this.playTone("sine", 659, 880, 0.1, 0.09, 0.07);
-      this.playTone("sine", 880, 1175, 0.12, 0.09, 0.14);
-    } else if (type === "shield") {
-      this.playTone("triangle", 440, 660, 0.1, 0.08, 0);
-      this.playTone("triangle", 660, 990, 0.14, 0.08, 0.08);
+    const nowMs = performance.now();
+    if (nowMs - this._lastPickupAt <= 2200) {
+      this._pickupCombo = Math.min(6, this._pickupCombo + 1);
     } else {
-      this.playTone("sine", 494, 740, 0.09, 0.09, 0);
-      this.playTone("sine", 740, 988, 0.13, 0.09, 0.08);
+      this._pickupCombo = 0;
     }
+    this._lastPickupAt = nowMs;
+    const mul = 1 + this._pickupCombo * 0.08;
+
+    if (type === "weapon") {
+      this.playTone("sine", 523 * mul, 659 * mul, 0.08, 0.09, 0);
+      this.playTone("sine", 659 * mul, 880 * mul, 0.1, 0.09, 0.07);
+      this.playTone("sine", 880 * mul, 1175 * mul, 0.12, 0.09, 0.14);
+    } else if (type === "shield") {
+      this.playTone("triangle", 440 * mul, 660 * mul, 0.1, 0.08, 0);
+      this.playTone("triangle", 660 * mul, 990 * mul, 0.14, 0.08, 0.08);
+    } else {
+      this.playTone("sine", 494 * mul, 740 * mul, 0.09, 0.09, 0);
+      this.playTone("sine", 740 * mul, 988 * mul, 0.13, 0.09, 0.08);
+    }
+  }
+
+  playLightning() {
+    this.playTone("sawtooth", 980, 290, 0.11, 0.075, 0);
+    this.playTone("square", 620, 180, 0.09, 0.045, 0.04);
+  }
+
+  playFireBomb() {
+    this.playTone("sawtooth", 220, 65, 0.24, 0.11, 0);
+    this.playTone("triangle", 420, 140, 0.14, 0.08, 0);
+  }
+
+  playSniper() {
+    this.playTone("sine", 1450, 320, 0.14, 0.09, 0);
+    this.playTone("triangle", 880, 190, 0.18, 0.07, 0.02);
   }
 
   playPlayerHit() {

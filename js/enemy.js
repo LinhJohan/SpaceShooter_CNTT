@@ -1,6 +1,6 @@
 // Lớp Quái vật thường & tinh nhuệ (độ hiểm quỹ đạo tăng theo số Boss đã hạ)
 class Enemy {
-  constructor(type = "basic", wave = 1, bossTier = 0) {
+  constructor(type = "basic", wave = 1, bossTier = 0, spawnOverride = null) {
     this.type = type; // "basic" | "zigzag" | "diver" | "sniper"
     this.wave = wave;
     this.bossTier = bossTier;
@@ -67,6 +67,18 @@ class Enemy {
     this.sniperDir = Math.random() < 0.5 ? -1 : 1;
     this.shotsLeft = 2 + (bossTier >= 2 ? 1 : 0);
     this.nextShotAt = 0;
+
+    if (spawnOverride) {
+      if (spawnOverride.x !== undefined) {
+        this.x = spawnOverride.x;
+        this.baseX = spawnOverride.x;
+        this.clampX();
+      }
+      if (spawnOverride.y !== undefined) this.y = spawnOverride.y;
+      if (spawnOverride.driftX !== undefined) this.driftX = spawnOverride.driftX;
+      if (spawnOverride.zigAmp !== undefined) this.zigAmp = spawnOverride.zigAmp;
+      if (spawnOverride.lockY !== undefined) this.lockY = spawnOverride.lockY;
+    }
 
     this.active = true;
   }
@@ -216,9 +228,9 @@ class Enemy {
 
     ctx.save();
     if (this.type === "diver") {
-      // Tia ngắm cảnh báo trước khi lao cảm tử
+      // Tia ngắm & vòng báo hiệu trước khi lao cảm tử
       if (this.diverState === "aiming") {
-        ctx.strokeStyle = "rgba(245, 158, 11, 0.5)";
+        ctx.strokeStyle = "rgba(245, 158, 11, 0.55)";
         ctx.setLineDash([5, 5]);
         ctx.lineWidth = 1.5;
         ctx.beginPath();
@@ -226,6 +238,16 @@ class Enemy {
         ctx.lineTo(this.aimX, this.aimY);
         ctx.stroke();
         ctx.setLineDash([]);
+
+        const pulseR = 22 + Math.sin(currentTime * 0.025) * 4;
+        ctx.strokeStyle = "#fde047";
+        ctx.lineWidth = 1.8;
+        ctx.shadowColor = "#f59e0b";
+        ctx.shadowBlur = 10;
+        ctx.beginPath();
+        ctx.arc(cx, cy, pulseR, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.shadowBlur = 0;
       }
 
       const blink = this.diverState === "aiming" && Math.floor(currentTime / 80) % 2 === 0;
@@ -243,8 +265,21 @@ class Enemy {
       ctx.arc(cx, cy, 5, 0, Math.PI * 2);
       ctx.fill();
     } else if (this.type === "sniper") {
-      // Quái bắn tỉa xanh ngọc
-      ctx.fillStyle = this.hp < this.maxHp ? "#5eead4" : "#14b8a6";
+      // Quái bắn tỉa xanh ngọc + vòng tụ năng lượng trước khi bắn
+      const charging = this.sniperState === "hover" && this.nextShotAt > currentTime && this.nextShotAt - currentTime <= 340;
+      if (charging) {
+        const chargeRatio = Math.max(0, (this.nextShotAt - currentTime) / 340);
+        ctx.strokeStyle = "#5eead4";
+        ctx.lineWidth = 1.8;
+        ctx.shadowColor = "#2dd4bf";
+        ctx.shadowBlur = 10;
+        ctx.beginPath();
+        ctx.arc(cx, cy + 2, 10 + chargeRatio * 14, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.shadowBlur = 0;
+      }
+
+      ctx.fillStyle = charging ? "#99f6e4" : this.hp < this.maxHp ? "#5eead4" : "#14b8a6";
       ctx.beginPath();
       ctx.moveTo(cx, this.y + this.height);
       ctx.lineTo(this.x + this.width, this.y + 12);
@@ -456,7 +491,7 @@ class Boss {
     }
   }
 
-  fireHomingWingShots(muzzleY, player, enemyBullets, speed, homingStrength, durationMs) {
+  fireHomingWingShots(currentTime, muzzleY, player, enemyBullets, speed, homingStrength, durationMs) {
     const wingXs = [this.x + 22, this.x + this.width - 22];
     const px = player.x + player.width / 2;
     const py = player.y + player.height / 2;
@@ -465,7 +500,7 @@ class Boss {
       enemyBullets.push(
         new EnemyBullet(wx, muzzleY - 4, Math.cos(ang) * speed, Math.sin(ang) * speed, "#c084fc", 6, {
           homingStrength,
-          homingUntil: performance.now() + durationMs
+          homingUntil: currentTime + durationMs
         })
       );
     }
@@ -517,7 +552,7 @@ class Boss {
         const spreadCount = this.isEnraged() ? 5 : 3;
         this.fireAimedSpread(cx, muzzleY, player, enemyBullets, spreadCount, 0.16, bulletSpeed, "#fb7185", 5);
       } else {
-        this.fireHomingWingShots(muzzleY, player, enemyBullets, bulletSpeed * 0.9, 0.032, 1000);
+        this.fireHomingWingShots(currentTime, muzzleY, player, enemyBullets, bulletSpeed * 0.9, 0.032, 1000);
       }
       return;
     }
@@ -528,6 +563,7 @@ class Boss {
       this.fireAimedSpread(cx, muzzleY, player, enemyBullets, 5, 0.15, bulletSpeed * 1.06, "#fb7185", 5);
     } else if (phase === 2) {
       this.fireHomingWingShots(
+        currentTime,
         muzzleY,
         player,
         enemyBullets,

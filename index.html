@@ -10,7 +10,7 @@
   <meta name="apple-mobile-web-app-title" content="Chiến Cơ 2D" />
   <link rel="manifest" href="manifest.json" />
   <link rel="apple-touch-icon" href="icons/icon-192.png" />
-  <link rel="stylesheet" href="style.css?v=9" />
+  <link rel="stylesheet" href="style.css?v=10" />
 </head>
 <body>
   <div class="game-wrapper">
@@ -29,6 +29,7 @@
         <span id="waveDisplay" class="value">1</span>
       </div>
       <div class="hud-actions">
+        <button id="fullscreenBtn" class="btn-hud btn-icon" type="button" title="Toàn màn hình (F11)">⛶</button>
         <button id="pauseMenuBtn" class="btn-hud" type="button" title="Phím P hoặc Esc để mở Menu">
           ☰ Menu
         </button>
@@ -45,6 +46,14 @@
     <!-- Khung vẽ chính của trò chơi -->
     <main class="canvas-container">
       <canvas id="gameCanvas" width="480" height="680"></canvas>
+
+      <!-- Thanh công cụ Dev Mode (chỉ hiện khi bật trong Cài đặt) -->
+      <div id="devToolbar" class="dev-toolbar" aria-label="Công cụ Dev">
+        <button id="devGodBtn" class="dev-btn" type="button">🛡️ Bất tử</button>
+        <button id="devBossBtn" class="dev-btn" type="button">👾 Gọi Boss</button>
+        <button id="devUpgradeBtn" class="dev-btn" type="button">⚡ Mở thẻ</button>
+        <button id="devScoreBtn" class="dev-btn" type="button">⭐ +500đ</button>
+      </div>
 
       <!-- Màn hình giới thiệu 2s đầu -->
       <div id="introScreen" class="overlay intro-overlay active">
@@ -83,6 +92,7 @@
 
         <div class="menu-actions">
           <button id="achOpenBtn" class="btn-secondary btn-compact" type="button">🏆 Thành tựu</button>
+          <button id="startSettingsBtn" class="btn-secondary btn-compact" type="button">⚙️ Cài đặt</button>
           <button id="resetProgressBtn" class="btn-secondary btn-compact btn-danger-outline" type="button">🗑️ Reset kỷ lục</button>
         </div>
 
@@ -124,9 +134,16 @@
         <p class="upgrade-hint">Chạm vào thẻ hoặc bấm phím <code>1</code> <code>2</code> <code>3</code></p>
       </div>
 
-      <!-- Menu trong màn chơi (Tạm dừng) -->
+      <!-- Menu trong màn chơi (Tạm dừng 2 tab) -->
       <div id="pauseScreen" class="overlay">
-        <h2>MENU</h2>
+        <h2>TẠM DỪNG</h2>
+        <div class="pause-panel">
+          <div class="pause-tabs" role="tablist">
+            <button id="pauseTabStats" class="pause-tab-btn active" type="button">Chỉ số</button>
+            <button id="pauseTabUpgrades" class="pause-tab-btn" type="button">Thẻ đã chọn</button>
+          </div>
+          <div id="pauseTabContent" class="pause-tab-content"></div>
+        </div>
         <div class="menu-stack">
           <button id="resumeBtn" class="btn-primary" type="button">TIẾP TỤC</button>
           <button id="openSettingsBtn" class="btn-secondary" type="button">CÀI ĐẶT</button>
@@ -134,16 +151,30 @@
         </div>
       </div>
 
-      <!-- Cài đặt trong màn chơi -->
+      <!-- Cài đặt âm thanh & lối chơi -->
       <div id="settingsScreen" class="overlay">
         <h2>CÀI ĐẶT</h2>
         <div class="settings-panel">
           <div class="setting-row setting-row-col">
             <div class="setting-label-row">
-              <span>Âm lượng</span>
+              <span>Âm lượng tổng</span>
               <strong id="volumeValueText">100%</strong>
             </div>
             <input id="volumeSlider" class="volume-slider" type="range" min="0" max="100" value="100" />
+          </div>
+          <div class="setting-row setting-row-col">
+            <div class="setting-label-row">
+              <span>Nhạc nền</span>
+              <strong id="musicVolumeValueText">100%</strong>
+            </div>
+            <input id="musicVolumeSlider" class="volume-slider" type="range" min="0" max="100" value="100" />
+          </div>
+          <div class="setting-row setting-row-col">
+            <div class="setting-label-row">
+              <span>Hiệu ứng (SFX)</span>
+              <strong id="sfxVolumeValueText">100%</strong>
+            </div>
+            <input id="sfxVolumeSlider" class="volume-slider" type="range" min="0" max="100" value="100" />
           </div>
           <div class="setting-row">
             <span>Tắt âm</span>
@@ -152,6 +183,14 @@
           <div class="setting-row">
             <span>Tự động bắn</span>
             <button id="settingsAutoFireBtn" class="btn-hud active" type="button">BẬT</button>
+          </div>
+          <div class="setting-row">
+            <span>Rung màn hình</span>
+            <button id="settingsShakeBtn" class="btn-hud active" type="button">BẬT</button>
+          </div>
+          <div class="setting-row">
+            <span>Chế độ Dev</span>
+            <button id="settingsDevModeBtn" class="btn-hud" type="button">TẮT</button>
           </div>
         </div>
         <button id="settingsBackBtn" class="btn-primary" type="button">QUAY LẠI</button>
@@ -187,14 +226,15 @@
   </div>
 
   <!-- Nạp các file JS theo đúng thứ tự (không dùng ES module để mở thẳng file index.html vẫn chạy được) -->
-  <script src="js/config.js?v=9"></script>
+  <script src="js/config.js?v=10"></script>
   <script src="js/ships.js?v=6"></script>
-  <script src="js/upgrades.js?v=9"></script>
-  <script src="js/sound.js"></script>
+  <script src="js/upgrades.js?v=10"></script>
+  <script src="js/sound.js?v=10"></script>
   <script src="js/background.js"></script>
-  <script src="js/player.js?v=8"></script>
-  <script src="js/enemy.js?v=8"></script>
-  <script src="js/ui.js?v=9"></script>
-  <script src="js/main.js?v=9"></script>
+  <script src="js/effects.js?v=10"></script>
+  <script src="js/player.js?v=10"></script>
+  <script src="js/enemy.js?v=10"></script>
+  <script src="js/ui.js?v=10"></script>
+  <script src="js/main.js?v=10"></script>
 </body>
 </html>

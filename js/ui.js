@@ -89,7 +89,11 @@ class GameUI {
     this.waveDisplay = document.getElementById("waveDisplay");
     this.hpBarFill = document.getElementById("hpBarFill");
     this.hpText = document.getElementById("hpText");
+    this.fullscreenBtn = document.getElementById("fullscreenBtn");
     this.pauseMenuBtn = document.getElementById("pauseMenuBtn");
+    this.pauseTabStats = document.getElementById("pauseTabStats");
+    this.pauseTabUpgrades = document.getElementById("pauseTabUpgrades");
+    this.pauseTabContent = document.getElementById("pauseTabContent");
 
     this.introScreen = document.getElementById("introScreen");
     this.resetPromptScreen = document.getElementById("resetPromptScreen");
@@ -133,8 +137,17 @@ class GameUI {
     this.shakeEnabled = this.loadShakeSetting();
     this.achievements = new AchievementManager((a) => this.queueToast(a));
 
+    this.lastHudScore = -1;
+    this.lastHudHigh = -1;
+    this.lastHudWave = -1;
+    this.lastHudHp = -1;
+    this.lastHudMaxHp = -1;
+    this.activePauseTab = "stats";
+    this.lastPausePlayer = null;
+
     this.buildShipSelector();
     this.bindExtraButtons();
+    this.setupFullscreen();
   }
 
   // ----- Chọn phi thuyền -----
@@ -202,6 +215,50 @@ class GameUI {
     }
   }
 
+  setShakeEnabled(enabled) {
+    this.shakeEnabled = Boolean(enabled);
+    try {
+      localStorage.setItem(SHAKE_STORAGE_KEY, this.shakeEnabled ? "on" : "off");
+    } catch {
+      // Bỏ qua nếu trình duyệt chặn localStorage
+    }
+    return this.shakeEnabled;
+  }
+
+  toggleShake() {
+    return this.setShakeEnabled(!this.shakeEnabled);
+  }
+
+  setupFullscreen() {
+    if (!this.fullscreenBtn) return;
+    const supported = Boolean(document.fullscreenEnabled && document.documentElement.requestFullscreen);
+    if (!supported) {
+      this.fullscreenBtn.style.display = "none";
+      return;
+    }
+    const updateBtn = () => {
+      const active = Boolean(document.fullscreenElement);
+      this.fullscreenBtn.classList.toggle("active", active);
+      this.fullscreenBtn.textContent = active ? "⤢" : "⛶";
+      this.fullscreenBtn.title = active ? "Thoát toàn màn hình (F11)" : "Toàn màn hình (F11)";
+    };
+    this.fullscreenBtn.addEventListener("click", async () => {
+      try {
+        if (!document.fullscreenElement) {
+          await document.documentElement.requestFullscreen();
+        } else {
+          await document.exitFullscreen();
+        }
+      } catch {
+        // Bỏ qua nếu trình duyệt từ chối
+      }
+      updateBtn();
+      this.fullscreenBtn.blur();
+    });
+    document.addEventListener("fullscreenchange", updateBtn);
+    updateBtn();
+  }
+
   shake(intensity = 6, durationMs = 300) {
     if (!this.shakeEnabled || !this.canvasContainer || !this.canvasContainer.animate) return;
     if (window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
@@ -250,6 +307,20 @@ class GameUI {
         this.confirmResetBtn.blur();
       });
     }
+    if (this.pauseTabStats) {
+      this.pauseTabStats.addEventListener("click", () => {
+        this.activePauseTab = "stats";
+        this.renderPauseTabs(this.lastPausePlayer);
+        this.pauseTabStats.blur();
+      });
+    }
+    if (this.pauseTabUpgrades) {
+      this.pauseTabUpgrades.addEventListener("click", () => {
+        this.activePauseTab = "upgrades";
+        this.renderPauseTabs(this.lastPausePlayer);
+        this.pauseTabUpgrades.blur();
+      });
+    }
     this.updateAchButtonLabel();
   }
 
@@ -269,6 +340,7 @@ class GameUI {
     this.updateAchButtonLabel();
     this.renderAchievements();
     this.renderLeaderboard(this.startLeaderboardList);
+    this.lastHudHigh = -1;
     this.highScoreDisplay.textContent = "0";
   }
 
@@ -498,6 +570,21 @@ class GameUI {
   }
 
   updateHUD(score, highScore, wave, hp, maxHp) {
+    if (
+      score === this.lastHudScore &&
+      highScore === this.lastHudHigh &&
+      wave === this.lastHudWave &&
+      hp === this.lastHudHp &&
+      maxHp === this.lastHudMaxHp
+    ) {
+      return;
+    }
+    this.lastHudScore = score;
+    this.lastHudHigh = highScore;
+    this.lastHudWave = wave;
+    this.lastHudHp = hp;
+    this.lastHudMaxHp = maxHp;
+
     this.scoreDisplay.textContent = score;
     this.highScoreDisplay.textContent = highScore;
     this.waveDisplay.textContent = wave;
@@ -514,6 +601,77 @@ class GameUI {
     } else {
       this.hpBarFill.style.background = "linear-gradient(90deg, #dc2626, #f87171)";
     }
+  }
+
+  renderPauseTabs(playerObj) {
+    this.lastPausePlayer = playerObj || this.lastPausePlayer;
+    if (!this.pauseTabContent) return;
+
+    if (this.pauseTabStats) this.pauseTabStats.classList.toggle("active", this.activePauseTab === "stats");
+    if (this.pauseTabUpgrades) this.pauseTabUpgrades.classList.toggle("active", this.activePauseTab === "upgrades");
+
+    while (this.pauseTabContent.firstChild) {
+      this.pauseTabContent.removeChild(this.pauseTabContent.firstChild);
+    }
+
+    const p = this.lastPausePlayer;
+    if (!p) return;
+
+    if (this.activePauseTab === "stats") {
+      const grid = document.createElement("div");
+      grid.className = "stats-grid";
+      for (const item of p.getStatsSummary()) {
+        const row = document.createElement("div");
+        row.className = "stat-row";
+        const lbl = document.createElement("span");
+        lbl.className = "stat-label";
+        lbl.textContent = item.label;
+        const val = document.createElement("span");
+        val.className = "stat-val";
+        val.textContent = item.value;
+        row.append(lbl, val);
+        grid.appendChild(row);
+      }
+      this.pauseTabContent.appendChild(grid);
+      return;
+    }
+
+    const ownedEntries = UPGRADE_POOL.filter((u) => (p.upgrades[u.id] || 0) > 0);
+    if (ownedEntries.length === 0) {
+      const empty = document.createElement("div");
+      empty.className = "owned-upgrades-empty";
+      empty.textContent = "Chưa có thẻ nâng cấp nào — hạ Boss để chọn thẻ!";
+      this.pauseTabContent.appendChild(empty);
+      return;
+    }
+
+    const list = document.createElement("div");
+    list.className = "owned-upgrades-list";
+    for (const u of ownedEntries) {
+      const lv = p.upgrades[u.id] || 0;
+      const row = document.createElement("div");
+      row.className = "owned-upgrade-row";
+
+      const icon = document.createElement("span");
+      icon.className = "owned-upgrade-icon";
+      icon.textContent = u.icon;
+
+      const info = document.createElement("div");
+      info.className = "owned-upgrade-info";
+      const nameEl = document.createElement("strong");
+      nameEl.textContent = u.name;
+      const descEl = document.createElement("small");
+      descEl.textContent = u.desc;
+      info.append(nameEl, descEl);
+
+      const lvBadge = document.createElement("span");
+      lvBadge.className = "owned-upgrade-lv";
+      lvBadge.textContent = u.maxStacks < 99 ? `Lv.${lv}/${u.maxStacks}` : `Lv.${lv}`;
+
+      row.append(icon, info, lvBadge);
+      list.appendChild(row);
+    }
+    this.pauseTabContent.appendChild(list);
   }
 
   renderUpgradeChoices(choices, ownedMap, bossNumber, onPick) {
@@ -600,6 +758,7 @@ class GameUI {
       this.renderLeaderboard(this.startLeaderboardList);
       this.startScreen.classList.add("active");
     } else if (state === "paused") {
+      if (summary.player) this.renderPauseTabs(summary.player);
       this.pauseScreen.classList.add("active");
     } else if (state === "settings") {
       if (this.settingsScreen) this.settingsScreen.classList.add("active");

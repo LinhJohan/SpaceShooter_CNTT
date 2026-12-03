@@ -2,14 +2,26 @@
 const canvas = document.getElementById("gameCanvas");
 const ctx = canvas.getContext("2d");
 const pauseMenuBtn = document.getElementById("pauseMenuBtn");
+const startSettingsBtn = document.getElementById("startSettingsBtn");
 const openSettingsBtn = document.getElementById("openSettingsBtn");
 const mainMenuFromPauseBtn = document.getElementById("mainMenuFromPauseBtn");
 const mainMenuFromGameOverBtn = document.getElementById("mainMenuFromGameOverBtn");
 const volumeSlider = document.getElementById("volumeSlider");
 const volumeValueText = document.getElementById("volumeValueText");
+const musicVolumeSlider = document.getElementById("musicVolumeSlider");
+const musicVolumeValueText = document.getElementById("musicVolumeValueText");
+const sfxVolumeSlider = document.getElementById("sfxVolumeSlider");
+const sfxVolumeValueText = document.getElementById("sfxVolumeValueText");
 const settingsMuteBtn = document.getElementById("settingsMuteBtn");
 const settingsAutoFireBtn = document.getElementById("settingsAutoFireBtn");
+const settingsShakeBtn = document.getElementById("settingsShakeBtn");
+const settingsDevModeBtn = document.getElementById("settingsDevModeBtn");
 const settingsBackBtn = document.getElementById("settingsBackBtn");
+const devToolbar = document.getElementById("devToolbar");
+const devGodBtn = document.getElementById("devGodBtn");
+const devBossBtn = document.getElementById("devBossBtn");
+const devUpgradeBtn = document.getElementById("devUpgradeBtn");
+const devScoreBtn = document.getElementById("devScoreBtn");
 const saveScoreBtn = document.getElementById("saveScoreBtn");
 const playerNameInput = document.getElementById("playerNameInput");
 
@@ -25,8 +37,10 @@ let wave = 1;
 let enemies = [];
 let enemyBullets = [];
 let powerUps = [];
-let particles = [];
+let fireBombs = [];
+let skillEffects = [];
 let floatingTexts = [];
+const fx = new NovaExplosionSystem();
 const spaceBg = new SpaceBackground(GAME_CONFIG.CANVAS_WIDTH, GAME_CONFIG.CANVAS_HEIGHT);
 
 let boss = null;
@@ -38,9 +52,32 @@ let pendingUpgradeAt = 0;
 let currentUpgradeChoices = [];
 let scoreSavedForCurrentRun = false;
 
+let simTime = 0;
+let hitStopUntil = 0;
 let lastFrameTime = 0;
 let lastEnemySpawnTime = 0;
+let nextFormatWaveAt = 0;
+let formatWavePatternIndex = 0;
+let nextLightningAt = 0;
+let nextFireBombAt = 0;
+let nextSniperAt = 0;
+
 let isPointerDown = false;
+let activePointerId = null;
+let lastPointerX = 0;
+let lastPointerY = 0;
+let settingsReturnState = "paused";
+
+function loadDevModeSetting() {
+  try {
+    return localStorage.getItem(GAME_CONFIG.DEV_MODE_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+let devModeEnabled = loadDevModeSetting();
+let devGodMode = false;
 
 // Tách riêng phím vật lý (e.code) và gói phím Unikey/IME (tự nhả sau 180ms để chống kẹt góc)
 const pressedCodes = new Set();
@@ -58,6 +95,7 @@ function clearKeyboardInputs() {
 function clearAllInputs() {
   clearKeyboardInputs();
   isPointerDown = false;
+  activePointerId = null;
 }
 
 function resolveActionFromCode(code) {
@@ -103,13 +141,39 @@ function getInputState() {
   };
 }
 
+function syncDevToolbarUI() {
+  if (devToolbar) {
+    devToolbar.classList.toggle("visible", devModeEnabled && gameState === "playing");
+  }
+  if (devGodBtn) {
+    devGodBtn.classList.toggle("active", devGodMode);
+    devGodBtn.textContent = devGodMode ? "🛡️ Bất tử: ON" : "🛡️ Bất tử";
+  }
+}
+
 function syncSettingsUI() {
   const volPercent = sound.muted ? 0 : Math.round(sound.masterVolume * 100);
+  const musicPercent = sound.muted ? 0 : Math.round(sound.musicVolumeMul * 100);
+  const sfxPercent = sound.muted ? 0 : Math.round(sound.sfxVolume * 100);
+
   if (volumeSlider) {
     volumeSlider.value = String(volPercent);
     volumeSlider.disabled = sound.muted;
   }
   if (volumeValueText) volumeValueText.textContent = `${volPercent}%`;
+
+  if (musicVolumeSlider) {
+    musicVolumeSlider.value = String(musicPercent);
+    musicVolumeSlider.disabled = sound.muted;
+  }
+  if (musicVolumeValueText) musicVolumeValueText.textContent = `${musicPercent}%`;
+
+  if (sfxVolumeSlider) {
+    sfxVolumeSlider.value = String(sfxPercent);
+    sfxVolumeSlider.disabled = sound.muted;
+  }
+  if (sfxVolumeValueText) sfxVolumeValueText.textContent = `${sfxPercent}%`;
+
   if (settingsMuteBtn) {
     settingsMuteBtn.textContent = sound.muted ? "BẬT" : "TẮT";
     settingsMuteBtn.classList.toggle("active", sound.muted);
@@ -118,6 +182,15 @@ function syncSettingsUI() {
     settingsAutoFireBtn.textContent = player.autoFire ? "BẬT" : "TẮT";
     settingsAutoFireBtn.classList.toggle("active", player.autoFire);
   }
+  if (settingsShakeBtn) {
+    settingsShakeBtn.textContent = ui.shakeEnabled ? "BẬT" : "TẮT";
+    settingsShakeBtn.classList.toggle("active", ui.shakeEnabled);
+  }
+  if (settingsDevModeBtn) {
+    settingsDevModeBtn.textContent = devModeEnabled ? "BẬT" : "TẮT";
+    settingsDevModeBtn.classList.toggle("active", devModeEnabled);
+  }
+  syncDevToolbarUI();
 }
 
 function toggleAutoFire() {
@@ -140,13 +213,80 @@ function isColliding(a, b, padding = 4) {
 }
 
 function spawnExplosion(x, y, color, count = 12) {
-  for (let i = 0; i < count; i++) {
-    particles.push(new ExplosionParticle(x, y, color));
-  }
+  fx.spawnSparks(x, y, color, count);
 }
 
 function addFloatingText(x, y, text, color = "#ffffff") {
   floatingTexts.push(new FloatingText(x, y, text, color));
+}
+
+function getEnemyColor(type) {
+  if (type === "sniper") return "#2dd4bf";
+  if (type === "diver") return "#f59e0b";
+  if (type === "zigzag") return "#c084fc";
+  return "#f97316";
+}
+
+function damageEnemy(enemy, damage, hitX, hitY) {
+  if (!enemy || !enemy.active) return false;
+  const destroyed = enemy.hit(damage);
+  const ex = enemy.x + enemy.width / 2;
+  const ey = enemy.y + enemy.height / 2;
+
+  if (destroyed) {
+    ui.achievements.notify("kill");
+    score += enemy.scoreValue;
+    updateHighScoreIfNeeded();
+    fx.spawnEnemyDeath(ex, ey, getEnemyColor(enemy.type), false);
+    sound.playExplosion(false);
+    addFloatingText(ex, ey - 8, `+${enemy.scoreValue}`, "#fde047");
+    maybeDropPowerUp(ex, ey);
+  } else {
+    fx.spawnHitSpark(hitX !== undefined ? hitX : ex, hitY !== undefined ? hitY : ey, "#fde047", 5);
+    sound.playHit();
+  }
+  return destroyed;
+}
+
+function damageBoss(damage, currentTime, hitX, hitY) {
+  if (!boss || !boss.active || boss.state !== "fighting") return false;
+  const bossDied = boss.hit(currentTime, damage);
+  const bx = boss.x + boss.width / 2;
+  const by = boss.y + boss.height / 2;
+
+  if (bossDied) {
+    ui.achievements.notify("boss_kill");
+    ui.shake(10, 520);
+    hitStopUntil = performance.now() + 100;
+    score += boss.scoreValue;
+    updateHighScoreIfNeeded();
+    bossesDefeated += 1;
+    nextBossScore =
+      score +
+      GAME_CONFIG.BOSS.POINTS_BETWEEN_BOSSES +
+      bossesDefeated * GAME_CONFIG.BOSS.EXTRA_POINTS_PER_TIER;
+    pendingUpgradeAt = currentTime + 1200;
+
+    fx.spawnBossDeath(bx, by);
+    sound.playExplosion(true);
+    addFloatingText(bx, by, `BOSS +${boss.scoreValue}`, "#facc15");
+    addFloatingText(
+      bx,
+      by + 20,
+      bossesDefeated === 1 ? "QUÁI TIẾN HÓA!" : `CẤP ĐỘ VÔ TẬN #${bossesDefeated + 1}`,
+      "#f472b6"
+    );
+
+    // Thưởng 2 vật phẩm khi hạ Boss
+    powerUps.push(new PowerUp(bx - 24, by, "heal"));
+    powerUps.push(new PowerUp(bx + 24, by, Math.random() < 0.5 ? "weapon" : "shield"));
+    boss = null;
+    sound.setBossMusic(false);
+  } else {
+    fx.spawnHitSpark(hitX !== undefined ? hitX : bx, hitY !== undefined ? hitY : by, "#fde047", 4);
+    sound.playHit();
+  }
+  return bossDied;
 }
 
 function updateHighScoreIfNeeded() {
@@ -174,6 +314,7 @@ function maybeDropPowerUp(x, y) {
 }
 
 function handlePlayerHit(currentTime) {
+  if (devGodMode) return false;
   const outcome = player.takeDamage(currentTime);
   if (outcome === "shield") {
     ui.achievements.notify("shield_block");
@@ -228,8 +369,10 @@ function startNewGame() {
   enemies = [];
   enemyBullets = [];
   powerUps = [];
-  particles = [];
+  fireBombs = [];
+  skillEffects = [];
   floatingTexts = [];
+  fx.reset();
   spaceBg.reset();
 
   boss = null;
@@ -240,17 +383,26 @@ function startNewGame() {
   pendingUpgradeAt = 0;
   currentUpgradeChoices = [];
   scoreSavedForCurrentRun = false;
+  devGodMode = false;
 
   score = 0;
   wave = 1;
   highScore = ui.getTopScore();
-  lastEnemySpawnTime = performance.now();
-  lastFrameTime = lastEnemySpawnTime;
+  simTime = 0;
+  hitStopUntil = 0;
+  lastEnemySpawnTime = 0;
+  nextFormatWaveAt = GAME_CONFIG.FORMAT_WAVE.FIRST_DELAY_MS;
+  formatWavePatternIndex = 0;
+  nextLightningAt = 0;
+  nextFireBombAt = 0;
+  nextSniperAt = 0;
+  lastFrameTime = performance.now();
   gameState = "playing";
 
   ui.achievements.notify("run_start");
   ui.updateHUD(score, highScore, wave, player.hp, player.maxHp);
   ui.showScreen("playing");
+  syncDevToolbarUI();
   const track = sound.startMusic(false);
   if (track && track.title) {
     const durationMs = (GAME_CONFIG.MUSIC && GAME_CONFIG.MUSIC.NOW_PLAYING_DURATION_MS) || 3000;
@@ -264,12 +416,14 @@ function togglePause() {
   if (gameState === "playing") {
     gameState = "paused";
     sound.pauseMusic();
-    ui.showScreen("paused");
+    ui.showScreen("paused", { player });
+    syncDevToolbarUI();
   } else if (gameState === "paused") {
     gameState = "playing";
     lastFrameTime = performance.now();
     sound.resumeMusic();
     ui.showScreen("playing");
+    syncDevToolbarUI();
   }
 }
 
@@ -284,13 +438,16 @@ function returnToMainMenu() {
   enemies = [];
   enemyBullets = [];
   powerUps = [];
-  particles = [];
+  fireBombs = [];
+  skillEffects = [];
   floatingTexts = [];
+  fx.reset();
   boss = null;
 
   highScore = ui.getTopScore();
   ui.updateHUD(0, highScore, 1, player.maxHp, player.maxHp);
   ui.showScreen("start");
+  syncDevToolbarUI();
 }
 
 function pickEndlessEnemyType(waveNum, tier) {
@@ -317,6 +474,7 @@ function triggerGameOver() {
   currentUpgradeChoices = [];
   sound.stopMusic();
   ui.hideNowPlaying();
+  syncDevToolbarUI();
 
   updateHighScoreIfNeeded();
   ui.updateHUD(score, highScore, wave, 0, player.maxHp);
@@ -331,9 +489,8 @@ function triggerGameOver() {
 
 function applyUpgradeChoice(upgrade) {
   if (gameState !== "upgrade" || !upgrade) return;
-  const now = performance.now();
-  const lv = player.applyPermanentUpgrade(upgrade.id, now);
-  player.invincibleUntil = Math.max(player.invincibleUntil, now + 1500);
+  const lv = player.applyPermanentUpgrade(upgrade.id, simTime);
+  player.invincibleUntil = Math.max(player.invincibleUntil, simTime + 1500);
   currentUpgradeChoices = [];
 
   sound.playPowerUp("weapon");
@@ -346,10 +503,11 @@ function applyUpgradeChoice(upgrade) {
   ui.updateHUD(score, highScore, wave, player.hp, player.maxHp);
 
   gameState = "playing";
-  lastFrameTime = now;
-  lastEnemySpawnTime = now;
+  lastFrameTime = performance.now();
+  lastEnemySpawnTime = simTime;
   sound.resumeMusic();
   ui.showScreen("playing");
+  syncDevToolbarUI();
 }
 
 function openUpgradeModal() {
@@ -358,15 +516,277 @@ function openUpgradeModal() {
   currentUpgradeChoices = rollUpgradeChoices(player.upgrades, 3);
   gameState = "upgrade";
   sound.pauseMusic();
+  syncDevToolbarUI();
   ui.showScreen("upgrade", {
     choices: currentUpgradeChoices,
     owned: player.upgrades,
-    bossNumber: bossesDefeated,
+    bossNumber: Math.max(1, bossesDefeated),
     onPick: applyUpgradeChoice
   });
 }
 
-function updateGame(currentTime, dtFactor) {
+function spawnBossNow(currentTime) {
+  bossCount += 1;
+  boss = new Boss(wave, bossCount);
+  bossWarningUntil = currentTime + 2200;
+  ui.shake(4, 500);
+  sound.playBossWarning();
+  sound.setBossMusic(true);
+}
+
+function spawnFormatWave() {
+  const pattern = formatWavePatternIndex % 2;
+  formatWavePatternIndex += 1;
+  if (pattern === 0) {
+    // Đội hình chữ V 5 quái bay thẳng
+    const centerX = GAME_CONFIG.CANVAS_WIDTH / 2;
+    for (let i = 0; i < 5; i++) {
+      const offset = i - 2;
+      enemies.push(
+        new Enemy("basic", wave, bossesDefeated, {
+          x: centerX + offset * 52 - 18,
+          y: -40 - Math.abs(offset) * 32,
+          driftX: 0
+        })
+      );
+    }
+  } else {
+    // Đội hình chéo 4 quái zíc-zắc
+    const fromLeft = Math.random() < 0.5;
+    for (let i = 0; i < 4; i++) {
+      const x = fromLeft ? 70 + i * 82 : GAME_CONFIG.CANVAS_WIDTH - 110 - i * 82;
+      enemies.push(
+        new Enemy("zigzag", wave, bossesDefeated, {
+          x,
+          y: -40 - i * 36,
+          zigAmp: 32
+        })
+      );
+    }
+  }
+}
+
+function applyEnemySeparation(dtFactor) {
+  const minDist = 38;
+  for (let i = 0; i < enemies.length; i++) {
+    const a = enemies[i];
+    if (!a.active) continue;
+    for (let j = i + 1; j < enemies.length; j++) {
+      const b = enemies[j];
+      if (!b.active) continue;
+      const ax = a.x + a.width / 2;
+      const ay = a.y + a.height / 2;
+      const bx = b.x + b.width / 2;
+      const by = b.y + b.height / 2;
+      const dx = bx - ax;
+      const dy = by - ay;
+      const dist = Math.hypot(dx, dy);
+      if (dist > 0.1 && dist < minDist) {
+        const push = (minDist - dist) * 0.08 * dtFactor;
+        const nx = dx / dist;
+        a.x -= nx * push;
+        b.x += nx * push;
+        a.clampX();
+        b.clampX();
+      }
+    }
+  }
+}
+
+function detonateFireBomb(bomb, currentTime) {
+  fx.spawnAoEBlast(bomb.x, bomb.y, bomb.radius, "#fb923c");
+  sound.playExplosion(false);
+  ui.shake(3, 140);
+
+  for (const enemy of enemies) {
+    if (!enemy.active) continue;
+    const ex = enemy.x + enemy.width / 2;
+    const ey = enemy.y + enemy.height / 2;
+    if (Math.hypot(ex - bomb.x, ey - bomb.y) <= bomb.radius + enemy.width * 0.4) {
+      damageEnemy(enemy, bomb.damage, ex, ey);
+    }
+  }
+
+  if (boss && boss.active && boss.state === "fighting") {
+    const bx = boss.x + boss.width / 2;
+    const by = boss.y + boss.height / 2;
+    if (Math.hypot(bx - bomb.x, by - bomb.y) <= bomb.radius + boss.width * 0.45) {
+      damageBoss(bomb.damage, currentTime, bomb.x, bomb.y);
+    }
+  }
+}
+
+function updateActiveSkills(currentTime, dtMs, dtFactor) {
+  const px = player.x + player.width / 2;
+  const py = player.y + player.height / 2;
+
+  // 1. Sốc Điện: phóng tia sét răng cưa giật lan 2-4 mục tiêu
+  const lightningLv = player.upgrades.chain_lightning || 0;
+  if (lightningLv > 0 && currentTime >= nextLightningAt) {
+    const cfg = GAME_CONFIG.SKILLS.LIGHTNING;
+    const candidates = [];
+    for (const enemy of enemies) {
+      if (!enemy.active || enemy.y + enemy.height < 0) continue;
+      candidates.push({ kind: "enemy", obj: enemy, x: enemy.x + enemy.width / 2, y: enemy.y + enemy.height / 2 });
+    }
+    if (boss && boss.active && boss.state === "fighting") {
+      candidates.push({ kind: "boss", obj: boss, x: boss.x + boss.width / 2, y: boss.y + boss.height / 2 });
+    }
+
+    let firstIdx = -1;
+    let bestDist = cfg.RANGE;
+    for (let i = 0; i < candidates.length; i++) {
+      const d = Math.hypot(candidates[i].x - px, candidates[i].y - py);
+      if (d <= bestDist) {
+        bestDist = d;
+        firstIdx = i;
+      }
+    }
+
+    if (firstIdx >= 0) {
+      const picked = [candidates.splice(firstIdx, 1)[0]];
+      const maxTargets = 1 + lightningLv;
+      while (picked.length < maxTargets && candidates.length > 0) {
+        const prev = picked[picked.length - 1];
+        let nextIdx = -1;
+        let nextDist = cfg.CHAIN_RANGE;
+        for (let i = 0; i < candidates.length; i++) {
+          const d = Math.hypot(candidates[i].x - prev.x, candidates[i].y - prev.y);
+          if (d <= nextDist) {
+            nextDist = d;
+            nextIdx = i;
+          }
+        }
+        if (nextIdx < 0) break;
+        picked.push(candidates.splice(nextIdx, 1)[0]);
+      }
+
+      const dmg = Math.max(2, player.bulletDamage + lightningLv);
+      const segments = [];
+      let prevX = px;
+      let prevY = player.y;
+      for (const target of picked) {
+        segments.push({ x1: prevX, y1: prevY, x2: target.x, y2: target.y });
+        prevX = target.x;
+        prevY = target.y;
+        if (target.kind === "enemy") {
+          damageEnemy(target.obj, dmg, target.x, target.y);
+        } else {
+          damageBoss(dmg, currentTime, target.x, target.y);
+        }
+      }
+      skillEffects.push(new LightningArcEffect(segments, 220));
+      sound.playLightning();
+      nextLightningAt = currentTime + Math.max(1100, cfg.BASE_COOLDOWN_MS - (lightningLv - 1) * cfg.COOLDOWN_STEP_MS);
+    }
+  }
+
+  // 2. Bom Lửa: phóng cầu plasma nổ lan diện rộng
+  const fireBombLv = player.upgrades.fire_bomb || 0;
+  if (fireBombLv > 0 && currentTime >= nextFireBombAt) {
+    const cfg = GAME_CONFIG.SKILLS.FIRE_BOMB;
+    const radius = cfg.BASE_RADIUS + (fireBombLv - 1) * cfg.RADIUS_STEP;
+    const dmg = Math.max(2, player.bulletDamage + fireBombLv);
+    const frontTargets = enemies.filter((e) => e.active && e.y > 0 && e.y < player.y);
+    let baseAngle = -Math.PI / 2;
+    if (boss && boss.active && boss.state === "fighting") {
+      baseAngle = Math.atan2(boss.y + boss.height / 2 - player.y, boss.x + boss.width / 2 - px);
+    } else if (frontTargets.length > 0) {
+      const t = frontTargets[Math.floor(Math.random() * frontTargets.length)];
+      baseAngle = Math.atan2(t.y + t.height / 2 - player.y, t.x + t.width / 2 - px);
+    }
+
+    const angles = fireBombLv >= 3 ? [baseAngle - 0.2, baseAngle + 0.2] : [baseAngle];
+    for (const ang of angles) {
+      fireBombs.push(
+        new FireBombProjectile(
+          px,
+          player.y - 6,
+          Math.cos(ang) * cfg.SPEED,
+          Math.sin(ang) * cfg.SPEED,
+          radius,
+          dmg
+        )
+      );
+    }
+    sound.playFireBomb();
+    nextFireBombAt = currentTime + Math.max(1400, cfg.BASE_COOLDOWN_MS - (fireBombLv - 1) * cfg.COOLDOWN_STEP_MS);
+  }
+
+  for (const bomb of fireBombs) {
+    bomb.update(dtFactor);
+    if (!bomb.active) {
+      detonateFireBomb(bomb, currentTime);
+      continue;
+    }
+    let hit = false;
+    for (const enemy of enemies) {
+      if (!enemy.active) continue;
+      if (isColliding({ x: bomb.x - 8, y: bomb.y - 8, width: 16, height: 16 }, enemy, 0)) {
+        hit = true;
+        break;
+      }
+    }
+    if (!hit && boss && boss.active && boss.state === "fighting") {
+      if (isColliding({ x: bomb.x - 8, y: bomb.y - 8, width: 16, height: 16 }, boss, 2)) {
+        hit = true;
+      }
+    }
+    if (hit) {
+      bomb.active = false;
+      detonateFireBomb(bomb, currentTime);
+    }
+  }
+  fireBombs = fireBombs.filter((b) => b.active);
+
+  // 3. Bắn Tỉa: khóa mục tiêu nhiều máu nhất & bắn tia laser tức thì
+  const sniperLv = player.upgrades.sniper_beam || 0;
+  if (sniperLv > 0 && currentTime >= nextSniperAt) {
+    const cfg = GAME_CONFIG.SKILLS.SNIPER;
+    const pool = [];
+    for (const enemy of enemies) {
+      if (!enemy.active || enemy.y + enemy.height < 0) continue;
+      pool.push({
+        kind: "enemy",
+        obj: enemy,
+        hp: enemy.hp,
+        x: enemy.x + enemy.width / 2,
+        y: enemy.y + enemy.height / 2
+      });
+    }
+    if (boss && boss.active && boss.state === "fighting") {
+      pool.push({
+        kind: "boss",
+        obj: boss,
+        hp: boss.hp + 999,
+        x: boss.x + boss.width / 2,
+        y: boss.y + boss.height / 2
+      });
+    }
+
+    if (pool.length > 0) {
+      pool.sort((a, b) => b.hp - a.hp);
+      const shots = sniperLv >= 3 ? Math.min(2, pool.length) : 1;
+      const dmg = Math.max(3, player.bulletDamage * 2 + sniperLv);
+      for (let i = 0; i < shots; i++) {
+        const target = pool[i];
+        skillEffects.push(new SniperBeamEffect(px, player.y, target.x, target.y, 240));
+        if (target.kind === "enemy") {
+          damageEnemy(target.obj, dmg, target.x, target.y);
+        } else {
+          damageBoss(dmg, currentTime, target.x, target.y);
+        }
+      }
+      sound.playSniper();
+      nextSniperAt = currentTime + Math.max(1200, cfg.BASE_COOLDOWN_MS - (sniperLv - 1) * cfg.COOLDOWN_STEP_MS);
+    }
+  }
+
+  for (const eff of skillEffects) eff.update(dtMs);
+  skillEffects = skillEffects.filter((eff) => eff.isAlive());
+}
+
+function updateGame(currentTime, dtMs, dtFactor) {
   const { didShoot, autoShieldTriggered } = player.update(getInputState(), currentTime, dtFactor);
   if (didShoot) {
     sound.playShoot(player.weaponLevel);
@@ -387,15 +807,10 @@ function updateGame(currentTime, dtFactor) {
 
   // Triệu hồi Boss theo mốc điểm hiệp phụ (sau khi đã chọn xong thẻ nâng cấp trước đó)
   if (score >= nextBossScore && !boss && pendingUpgradeAt === 0) {
-    bossCount += 1;
-    boss = new Boss(wave, bossCount);
-    bossWarningUntil = currentTime + 2200;
-    ui.shake(4, 500);
-    sound.playBossWarning();
-    sound.setBossMusic(true);
+    spawnBossNow(currentTime);
   }
 
-  // Chỉ sinh quái thường khi chưa có Boss và không đang chờ mở bảng chọn thẻ
+  // Sinh quái thường & Format Wave định kỳ khi chưa có Boss
   if (!boss && pendingUpgradeAt === 0) {
     const endlessCfg = GAME_CONFIG.ENDLESS;
     const spawnInterval = Math.max(
@@ -410,11 +825,18 @@ function updateGame(currentTime, dtFactor) {
       enemies.push(new Enemy(type, wave, bossesDefeated));
       lastEnemySpawnTime = currentTime;
     }
+
+    if (currentTime >= nextFormatWaveAt) {
+      spawnFormatWave();
+      nextFormatWaveAt = currentTime + GAME_CONFIG.FORMAT_WAVE.INTERVAL_MS;
+    }
   }
 
   for (const enemy of enemies) {
     enemy.update(dtFactor, currentTime, player, enemyBullets);
   }
+  applyEnemySeparation(dtFactor);
+
   if (boss) {
     boss.update(currentTime, dtFactor, player, enemyBullets);
   }
@@ -438,31 +860,7 @@ function updateGame(currentTime, dtFactor) {
         } else {
           bullet.active = false;
         }
-
-        const destroyed = enemy.hit(bullet.damage);
-        const ex = enemy.x + enemy.width / 2;
-        const ey = enemy.y + enemy.height / 2;
-
-        if (destroyed) {
-          ui.achievements.notify("kill");
-          score += enemy.scoreValue;
-          updateHighScoreIfNeeded();
-          const color =
-            enemy.type === "sniper"
-              ? "#2dd4bf"
-              : enemy.type === "diver"
-              ? "#f59e0b"
-              : enemy.type === "zigzag"
-              ? "#c084fc"
-              : "#f97316";
-          spawnExplosion(ex, ey, color, 14);
-          sound.playExplosion(false);
-          addFloatingText(ex, ey - 8, `+${enemy.scoreValue}`, "#fde047");
-          maybeDropPowerUp(ex, ey);
-        } else {
-          spawnExplosion(bullet.x, bullet.y, "#fde047", 5);
-          sound.playHit();
-        }
+        damageEnemy(enemy, bullet.damage, bullet.x, bullet.y);
         if (!bullet.active) break;
       }
     }
@@ -470,51 +868,20 @@ function updateGame(currentTime, dtFactor) {
     if (bullet.active && boss && boss.active && boss.state === "fighting") {
       if (isColliding(bullet, boss, 4)) {
         bullet.active = false;
-        const bossDied = boss.hit(currentTime, bullet.damage);
-        if (bossDied) {
-          const bx = boss.x + boss.width / 2;
-          const by = boss.y + boss.height / 2;
-          ui.achievements.notify("boss_kill");
-          ui.shake(9, 500);
-          score += boss.scoreValue;
-          updateHighScoreIfNeeded();
-          bossesDefeated += 1;
-          nextBossScore =
-            score +
-            GAME_CONFIG.BOSS.POINTS_BETWEEN_BOSSES +
-            bossesDefeated * GAME_CONFIG.BOSS.EXTRA_POINTS_PER_TIER;
-          pendingUpgradeAt = currentTime + 1200;
-
-          spawnExplosion(bx, by, "#f97316", 36);
-          spawnExplosion(bx, by, "#fde047", 24);
-          sound.playExplosion(true);
-          addFloatingText(bx, by, `BOSS +${boss.scoreValue}`, "#facc15");
-          addFloatingText(
-            bx,
-            by + 20,
-            bossesDefeated === 1 ? "QUÁI TIẾN HÓA!" : `CẤP ĐỘ VÔ TẬN #${bossesDefeated + 1}`,
-            "#f472b6"
-          );
-
-          // Thưởng 2 vật phẩm khi hạ Boss
-          powerUps.push(new PowerUp(bx - 24, by, "heal"));
-          powerUps.push(new PowerUp(bx + 24, by, Math.random() < 0.5 ? "weapon" : "shield"));
-          boss = null;
-          sound.setBossMusic(false);
-        } else {
-          spawnExplosion(bullet.x, bullet.y, "#fde047", 4);
-          sound.playHit();
-        }
+        damageBoss(bullet.damage, currentTime, bullet.x, bullet.y);
       }
     }
   }
+
+  // Cập nhật kỹ năng chủ động từ thẻ Roguelite
+  updateActiveSkills(currentTime, dtMs, dtFactor);
 
   // Va chạm quái thường với phi thuyền
   for (const enemy of enemies) {
     if (!enemy.active) continue;
     if (isColliding(player, enemy, 6 + player.hitboxShrink)) {
       enemy.active = false;
-      spawnExplosion(enemy.x + enemy.width / 2, enemy.y + enemy.height / 2, "#ef4444", 16);
+      fx.spawnEnemyDeath(enemy.x + enemy.width / 2, enemy.y + enemy.height / 2, "#ef4444", false);
       if (handlePlayerHit(currentTime)) return;
     }
   }
@@ -524,7 +891,7 @@ function updateGame(currentTime, dtFactor) {
     if (!eb.active) continue;
     if (isColliding(player, eb, 4 + player.hitboxShrink)) {
       eb.active = false;
-      spawnExplosion(eb.x + eb.radius, eb.y + eb.radius, eb.color, 8);
+      fx.spawnHitSpark(eb.x + eb.radius, eb.y + eb.radius, eb.color, 8);
       if (handlePlayerHit(currentTime)) return;
     }
   }
@@ -561,10 +928,7 @@ function updateGame(currentTime, dtFactor) {
   enemyBullets = enemyBullets.filter((b) => b.active);
   powerUps = powerUps.filter((p) => p.active);
 
-  for (const pt of particles) {
-    pt.update(dtFactor);
-  }
-  particles = particles.filter((pt) => pt.alpha > 0);
+  fx.update(dtMs, dtFactor);
 
   for (const ft of floatingTexts) {
     ft.update(dtFactor);
@@ -647,7 +1011,7 @@ function drawOwnedUpgradeBadges() {
 function drawGame(currentTime, dtFactor) {
   ctx.clearRect(0, 0, GAME_CONFIG.CANVAS_WIDTH, GAME_CONFIG.CANVAS_HEIGHT);
 
-  spaceBg.updateAndDraw(ctx, dtFactor, gameState === "playing");
+  spaceBg.updateAndDraw(ctx, dtFactor, gameState === "playing" && performance.now() >= hitStopUntil);
 
   if (gameState === "playing" || gameState === "paused" || gameState === "upgrade") {
     for (const item of powerUps) {
@@ -662,10 +1026,14 @@ function drawGame(currentTime, dtFactor) {
     for (const eb of enemyBullets) {
       eb.draw(ctx);
     }
-    player.draw(ctx, currentTime);
-    for (const pt of particles) {
-      pt.draw(ctx);
+    for (const bomb of fireBombs) {
+      bomb.draw(ctx);
     }
+    player.draw(ctx, currentTime);
+    for (const eff of skillEffects) {
+      eff.draw(ctx);
+    }
+    fx.draw(ctx);
     for (const ft of floatingTexts) {
       ft.draw(ctx);
     }
@@ -673,20 +1041,26 @@ function drawGame(currentTime, dtFactor) {
     drawActivePowerUpIndicators(currentTime);
     drawOwnedUpgradeBadges();
     drawBossWarning(currentTime);
+    fx.drawScreenOverlay(ctx, player.hp, player.maxHp, currentTime);
   }
 }
 
-function gameLoop(currentTime) {
-  if (!lastFrameTime) lastFrameTime = currentTime;
-  const deltaMs = Math.min(50, currentTime - lastFrameTime);
-  lastFrameTime = currentTime;
+function gameLoop(now) {
+  if (!lastFrameTime) lastFrameTime = now;
+  const deltaMs = Math.min(50, Math.max(0, now - lastFrameTime));
+  lastFrameTime = now;
 
+  const isHitStopped = now < hitStopUntil;
   const dtFactor = deltaMs / 16.67;
 
-  if (gameState === "playing") {
-    updateGame(currentTime, dtFactor);
+  if (gameState === "playing" && !isHitStopped) {
+    simTime += deltaMs;
+    updateGame(simTime, deltaMs, dtFactor);
+  } else if (isHitStopped) {
+    // Trong lúc hit-stop 100ms khi Boss nổ: giữ mượt hiệu ứng chớp & tàn lửa
+    fx.update(deltaMs * 0.35, dtFactor * 0.35);
   }
-  drawGame(currentTime, dtFactor);
+  drawGame(simTime, dtFactor);
 
   requestAnimationFrame(gameLoop);
 }
@@ -783,23 +1157,46 @@ canvas.addEventListener("pointerdown", (e) => {
   sound.ensureContext();
   clearKeyboardInputs();
   isPointerDown = true;
+  activePointerId = e.pointerId;
   const pos = getCanvasCoordinates(e.clientX, e.clientY);
-  player.moveTo(pos.x, pos.y);
+  lastPointerX = pos.x;
+  lastPointerY = pos.y;
 });
 
 canvas.addEventListener("pointermove", (e) => {
   if (gameState !== "playing" || !isPointerDown) return;
+  if (activePointerId !== null && e.pointerId !== activePointerId) return;
   if (e.pointerType === "mouse" && (e.buttons & 1) === 0) {
     isPointerDown = false;
+    activePointerId = null;
     return;
   }
   const pos = getCanvasCoordinates(e.clientX, e.clientY);
-  player.moveTo(pos.x, pos.y);
+  player.moveBy(pos.x - lastPointerX, pos.y - lastPointerY);
+  lastPointerX = pos.x;
+  lastPointerY = pos.y;
 });
 
-window.addEventListener("pointerup", () => {
-  isPointerDown = false;
+window.addEventListener("pointerup", (e) => {
+  if (activePointerId === null || e.pointerId === activePointerId) {
+    isPointerDown = false;
+    activePointerId = null;
+  }
 });
+
+function bindVolumeSlider(sliderEl, valueEl, setterFn) {
+  if (!sliderEl) return;
+  sliderEl.addEventListener("input", () => {
+    if (sound.muted) {
+      sliderEl.value = "0";
+      if (valueEl) valueEl.textContent = "0%";
+      return;
+    }
+    const val = Number(sliderEl.value) / 100;
+    setterFn(val);
+    if (valueEl) valueEl.textContent = `${Math.round(val * 100)}%`;
+  });
+}
 
 // Gắn sự kiện nút bấm UI
 pauseMenuBtn.addEventListener("click", () => {
@@ -808,25 +1205,27 @@ pauseMenuBtn.addEventListener("click", () => {
   }
   pauseMenuBtn.blur();
 });
+if (startSettingsBtn) {
+  startSettingsBtn.addEventListener("click", () => {
+    settingsReturnState = "start";
+    syncSettingsUI();
+    ui.showScreen("settings");
+    startSettingsBtn.blur();
+  });
+}
 openSettingsBtn.addEventListener("click", () => {
+  settingsReturnState = "paused";
   syncSettingsUI();
   ui.showScreen("settings");
   openSettingsBtn.blur();
 });
 settingsBackBtn.addEventListener("click", () => {
-  ui.showScreen("paused");
+  ui.showScreen(settingsReturnState, settingsReturnState === "paused" ? { player } : {});
   settingsBackBtn.blur();
 });
-volumeSlider.addEventListener("input", () => {
-  if (sound.muted) {
-    volumeSlider.value = "0";
-    if (volumeValueText) volumeValueText.textContent = "0%";
-    return;
-  }
-  const val = Number(volumeSlider.value) / 100;
-  sound.setMasterVolume(val);
-  if (volumeValueText) volumeValueText.textContent = `${Math.round(val * 100)}%`;
-});
+bindVolumeSlider(volumeSlider, volumeValueText, (v) => sound.setMasterVolume(v));
+bindVolumeSlider(musicVolumeSlider, musicVolumeValueText, (v) => sound.setMusicVolume(v));
+bindVolumeSlider(sfxVolumeSlider, sfxVolumeValueText, (v) => sound.setSfxVolume(v));
 settingsMuteBtn.addEventListener("click", () => {
   toggleSound();
   settingsMuteBtn.blur();
@@ -835,6 +1234,57 @@ settingsAutoFireBtn.addEventListener("click", () => {
   toggleAutoFire();
   settingsAutoFireBtn.blur();
 });
+if (settingsShakeBtn) {
+  settingsShakeBtn.addEventListener("click", () => {
+    ui.toggleShake();
+    syncSettingsUI();
+    settingsShakeBtn.blur();
+  });
+}
+if (settingsDevModeBtn) {
+  settingsDevModeBtn.addEventListener("click", () => {
+    devModeEnabled = !devModeEnabled;
+    if (!devModeEnabled) devGodMode = false;
+    try {
+      localStorage.setItem(GAME_CONFIG.DEV_MODE_KEY, devModeEnabled ? "1" : "0");
+    } catch {
+      // Bỏ qua nếu trình duyệt chặn localStorage
+    }
+    syncSettingsUI();
+    settingsDevModeBtn.blur();
+  });
+}
+if (devGodBtn) {
+  devGodBtn.addEventListener("click", () => {
+    if (!devModeEnabled) return;
+    devGodMode = !devGodMode;
+    syncDevToolbarUI();
+    devGodBtn.blur();
+  });
+}
+if (devBossBtn) {
+  devBossBtn.addEventListener("click", () => {
+    if (!devModeEnabled || gameState !== "playing" || boss || pendingUpgradeAt > 0) return;
+    spawnBossNow(simTime);
+    devBossBtn.blur();
+  });
+}
+if (devUpgradeBtn) {
+  devUpgradeBtn.addEventListener("click", () => {
+    if (!devModeEnabled || gameState !== "playing") return;
+    openUpgradeModal();
+    devUpgradeBtn.blur();
+  });
+}
+if (devScoreBtn) {
+  devScoreBtn.addEventListener("click", () => {
+    if (!devModeEnabled || gameState !== "playing") return;
+    score += 500;
+    updateHighScoreIfNeeded();
+    ui.updateHUD(score, highScore, wave, player.hp, player.maxHp);
+    devScoreBtn.blur();
+  });
+}
 mainMenuFromPauseBtn.addEventListener("click", returnToMainMenu);
 mainMenuFromGameOverBtn.addEventListener("click", returnToMainMenu);
 saveScoreBtn.addEventListener("click", handleSaveLeaderboardScore);
